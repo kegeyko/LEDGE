@@ -2,7 +2,7 @@
 
 Magic Lantern yerine geliştirilmiş, **Native Kotlin + Jetpack Compose (Material 3)** tabanlı, hafif ve stabil Bluetooth LE LED kontrol uygulaması.
 
-`MELK-OA10   34` (`BE:69:D4:0C:20:0D`) üzerinde canlı doğrulanan protokol:
+`MELK-OA10   34` (`<MAC_ADRESI>`) üzerinde canlı doğrulanan protokol:
 - **Servis UUID:** `0000fff0-0000-1000-8000-00805f9b34fb`
 - **Yazma Karakteristiği:** `0000fff3-0000-1000-8000-00805f9b34fb` (`WRITE_TYPE_NO_RESPONSE`)
 - **Paket formatı:** `7E ... EF` (9 byte) — `fff4` bildirim aboneliği bağlantı koparmaması için varsayılan olarak kapalıdır.
@@ -46,7 +46,7 @@ Yerel JDK veya Android SDK kurulumu gerekmez.
 
 ```powershell
 python tools/ble_probe.py scan
-python tools/ble_probe.py inspect BE:69:D4:0C:20:0D
-python tools/ble_probe.py test BE:69:D4:0C:20:0D
-python tools/ble_probe.py effects BE:69:D4:0C:20:0D
+python tools/ble_probe.py inspect <MAC_ADRESI>
+python tools/ble_probe.py test <MAC_ADRESI>
+python tools/ble_probe.py effects <MAC_ADRESI>
 ```

@@ -6,6 +6,7 @@ import com.ledge.app.ble.BleLedManager
 import com.ledge.app.data.LedgePreferences
 import com.ledge.app.effects.SoftwareEffectEngine
 import com.ledge.app.effects.TimerController
+import com.ledge.app.updater.AppUpdater
 
 class LedgeApplication : Application() {
     lateinit var preferences: LedgePreferences
@@ -18,6 +19,8 @@ class LedgeApplication : Application() {
         private set
     lateinit var timerController: TimerController
         private set
+    lateinit var appUpdater: AppUpdater
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -26,5 +29,6 @@ class LedgeApplication : Application() {
         musicEngine = MusicSyncEngine(bleManager, preferences)
         softwareEffectEngine = SoftwareEffectEngine(bleManager)
         timerController = TimerController(bleManager)
+        appUpdater = AppUpdater(this, preferences)
     }
 }

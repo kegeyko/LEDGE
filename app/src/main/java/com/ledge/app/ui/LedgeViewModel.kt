@@ -1,6 +1,7 @@
 package com.ledge.app.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import com.ledge.app.LedgeApplication
@@ -18,6 +19,7 @@ import com.ledge.app.media.NowPlayingState
 import com.ledge.app.protocol.HardwareEffect
 import com.ledge.app.protocol.MelkProtocol
 import com.ledge.app.protocol.RgbOrder
+import com.ledge.app.updater.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,12 +32,14 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     val musicEngine = app.musicEngine
     val softwareEffectEngine = app.softwareEffectEngine
     val timerController = app.timerController
+    val appUpdater = app.appUpdater
 
     val bleState: StateFlow<BleState> = bleManager.state
     val musicState: StateFlow<MusicUiState> = musicEngine.state
     val nowPlaying: StateFlow<NowPlayingInfo> = NowPlayingState.state
     val activeSoftwareEffect: StateFlow<SoftwareEffect?> = softwareEffectEngine.activeEffect
     val timerState: StateFlow<TimerState> = timerController.state
+    val updateState: StateFlow<UpdateState> = appUpdater.state
 
     private val _scenes = MutableStateFlow(
         LedgePreferences.builtInScenes + preferences.loadCustomScenes()
@@ -165,6 +169,11 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setHardwareMicSensitivity(percent: Int) = musicEngine.setHardwareMicSensitivity(percent)
 
+    fun startDirectMixSync() {
+        _activeHardwareEffectKey.value = null
+        AudioCaptureService.startDirectMix(getApplication())
+    }
+
     fun startSystemAudioSync(resultCode: Int, data: Intent) {
         _activeHardwareEffectKey.value = null
         AudioCaptureService.startSystem(getApplication(), resultCode, data)
@@ -173,6 +182,13 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     fun startMicAudioSync() {
         _activeHardwareEffectKey.value = null
         AudioCaptureService.startMic(getApplication())
+    }
+
+    fun checkForUpdates(silent: Boolean = false) = appUpdater.checkForUpdate(silent = silent)
+    fun downloadAndInstallUpdate(activityContext: Context) = appUpdater.downloadAndInstall(activityContext)
+    fun installReadyUpdate(activityContext: Context) = appUpdater.installExisting(activityContext)
+    fun saveGithubToken(token: String) {
+        preferences.githubToken = token
     }
 
     fun stopMusicSync() {

@@ -15,6 +15,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -37,6 +38,7 @@ class AudioCaptureService : Service() {
     private var captureJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var mediaProjection: MediaProjection? = null
+    private var visualizer: Visualizer? = null
 
     private val musicEngine by lazy { (application as LedgeApplication).musicEngine }
     private val softwareEffectEngine by lazy { (application as LedgeApplication).softwareEffectEngine }
@@ -55,6 +57,16 @@ class AudioCaptureService : Service() {
                 stopCapture()
                 stopSelf()
                 return START_NOT_STICKY
+            }
+
+            ACTION_START_DIRECT_MIX -> {
+                softwareEffectEngine.stop()
+                stopCaptureOnly()
+                startForegroundWithType(
+                    notification = buildNotification("Çalan müzik (direkt ses) senkronize ediliyor"),
+                    isProjection = false
+                )
+                startDirectMixCapture()
             }
 
             ACTION_START_MIC -> {
@@ -106,12 +118,54 @@ class AudioCaptureService : Service() {
         }
     }
 
+    private fun startDirectMixCapture() {
+        val processor = FftProcessor(SAMPLE_RATE, FFT_SIZE)
+        val created = runCatching {
+            val viz = Visualizer(0)
+            val maxSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
+            viz.captureSize = maxSize
+            viz.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
+            viz.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int
+                    ) = Unit
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int
+                    ) {
+                        if (fft == null || fft.size < 4) return
+                        val sensitivity = musicEngine.state.value.sensitivity
+                        val frame = processor.processVisualizerFft(fft, sensitivity)
+                        musicEngine.onAudioFrame(frame)
+                    }
+                },
+                Visualizer.getMaxCaptureRate() / 2,
+                false,
+                true
+            )
+            viz.enabled = true
+            visualizer = viz
+        }
+
+        if (created.isSuccess) {
+            musicEngine.setActive(true, AudioSource.DIRECT_MIX)
+        } else {
+            // OEM blocked audio session 0 -> gracefully fall back to Microphone!
+            startMicCapture(fallbackHint = "Direkt ses bu cihazda kısıtlı, Mikrofon moduna geçildi.")
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startSystemAudioCapture(resultCode: Int, resultData: Intent) {
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = runCatching { mgr.getMediaProjection(resultCode, resultData) }.getOrNull()
         if (projection == null) {
-            musicEngine.setError("MediaProjection başlatılamadı. Mikrofon modunu deneyin.")
+            musicEngine.setError("MediaProjection başlatılamadı. Direkt Müzik veya Mikrofon deneyin.")
             musicEngine.setActive(false)
             stopSelf()
             return
@@ -153,7 +207,7 @@ class AudioCaptureService : Service() {
 
         if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
             runCatching { record?.release() }
-            musicEngine.setError("Sistem sesi yakalanamadı (DRM kısıtlaması olabilir). Mikrofon modunu deneyin.")
+            musicEngine.setError("Sistem sesi yakalanamadı (DRM kısıtlaması olabilir). Direkt Müzik veya Mikrofon deneyin.")
             musicEngine.setActive(false)
             stopSelf()
             return
@@ -165,7 +219,7 @@ class AudioCaptureService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startMicCapture() {
+    private fun startMicCapture(fallbackHint: String? = null) {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -191,7 +245,7 @@ class AudioCaptureService : Service() {
         }
 
         audioRecord = record
-        musicEngine.setActive(true, AudioSource.MICROPHONE)
+        musicEngine.setActive(true, AudioSource.MICROPHONE, hint = fallbackHint)
         launchReadLoop(record)
     }
 
@@ -220,6 +274,11 @@ class AudioCaptureService : Service() {
     private fun stopCaptureOnly() {
         captureJob?.cancel()
         captureJob = null
+        runCatching {
+            visualizer?.enabled = false
+            visualizer?.release()
+        }
+        visualizer = null
         runCatching {
             audioRecord?.stop()
             audioRecord?.release()
@@ -278,6 +337,7 @@ class AudioCaptureService : Service() {
     }
 
     companion object {
+        const val ACTION_START_DIRECT_MIX = "com.ledge.app.ACTION_START_DIRECT_MIX"
         const val ACTION_START_SYSTEM = "com.ledge.app.ACTION_START_SYSTEM"
         const val ACTION_START_MIC = "com.ledge.app.ACTION_START_MIC"
         const val ACTION_STOP = "com.ledge.app.ACTION_STOP"
@@ -288,6 +348,13 @@ class AudioCaptureService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val SAMPLE_RATE = 44100
         private const val FFT_SIZE = 1024
+
+        fun startDirectMix(context: Context) {
+            val intent = Intent(context, AudioCaptureService::class.java).apply {
+                action = ACTION_START_DIRECT_MIX
+            }
+            context.startForegroundService(intent)
+        }
 
         fun startSystem(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, AudioCaptureService::class.java).apply {

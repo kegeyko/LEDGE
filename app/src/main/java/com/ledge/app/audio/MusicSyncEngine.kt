@@ -10,8 +10,9 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.sin
 
 enum class AudioSource(val label: String) {
-    SYSTEM_AUDIO("Sistem Sesi"),
-    MICROPHONE("Mikrofon")
+    DIRECT_MIX("Direkt Müzik"),
+    MICROPHONE("Mikrofon"),
+    SYSTEM_AUDIO("Sistem Sesi")
 }
 
 enum class MusicMode(val label: String, val subtitle: String) {
@@ -30,14 +31,16 @@ data class MusicPalette(
 
 data class MusicUiState(
     val isActive: Boolean = false,
-    val source: AudioSource = AudioSource.SYSTEM_AUDIO,
+    val source: AudioSource = AudioSource.DIRECT_MIX,
     val mode: MusicMode = MusicMode.SPECTRUM_BLEND,
     val selectedPaletteId: String = "cyberpunk",
-    val sensitivity: Float = 0.65f,
-    val smoothing: Float = 0.45f,
-    val minBrightness: Int = 18,
+    val sensitivity: Float = 0.72f,
+    val smoothing: Float = 0.35f,
+    val minBrightness: Int = 12,
     val bars: List<Float> = List(16) { 0f },
     val isBeatFlash: Boolean = false,
+    val signalActive: Boolean = false,
+    val statusHint: String? = null,
     val previewR: Int = 0,
     val previewG: Int = 229,
     val previewB: Int = 255,
@@ -62,11 +65,12 @@ class MusicSyncEngine(
     private var smoothR = 0f
     private var smoothG = 229f
     private var smoothB = 255f
-    private var smoothBright = 30f
+    private var smoothBright = 25f
     private var beatPulse = 0f
     private var paletteIndex = 0
     private var ambientPhase = 0.0
     private var lastBlePushMs = 0L
+    private var silentSinceMs = 0L
 
     fun activePaletteColors(): List<Triple<Int, Int, Int>> {
         val id = _state.value.selectedPaletteId
@@ -78,7 +82,7 @@ class MusicSyncEngine(
     }
 
     fun setSource(source: AudioSource) {
-        _state.update { it.copy(source = source, errorMessage = null) }
+        _state.update { it.copy(source = source, errorMessage = null, statusHint = null) }
     }
 
     fun setMode(mode: MusicMode) {
@@ -112,18 +116,25 @@ class MusicSyncEngine(
         _state.update { it.copy(errorMessage = message) }
     }
 
-    fun setActive(active: Boolean, source: AudioSource = _state.value.source) {
+    fun setStatusHint(hint: String?) {
+        _state.update { it.copy(statusHint = hint) }
+    }
+
+    fun setActive(active: Boolean, source: AudioSource = _state.value.source, hint: String? = null) {
+        silentSinceMs = if (active) System.currentTimeMillis() else 0L
         _state.update {
             it.copy(
                 isActive = active,
                 source = source,
                 bars = if (active) it.bars else List(16) { 0f },
                 isBeatFlash = false,
+                signalActive = false,
+                statusHint = hint,
                 errorMessage = if (active) null else it.errorMessage
             )
         }
         if (active) {
-            // Ensure full controller brightness; we pre-scale RGB per frame for silky speed
+            // Ensure full controller brightness; we pre-scale RGB per frame for silky single-packet speed
             bleManager.setPower(true)
             bleManager.setBrightness(100, fast = false)
         }
@@ -144,6 +155,24 @@ class MusicSyncEngine(
         val current = _state.value
         if (!current.isActive) return
 
+        val now = System.currentTimeMillis()
+        val hasSignal = frame.signalLevel >= 0.01f
+        val newHint = if (hasSignal) {
+            silentSinceMs = 0L
+            null
+        } else {
+            if (silentSinceMs == 0L) silentSinceMs = now
+            if (now - silentSinceMs > 3_500L) {
+                when (current.source) {
+                    AudioSource.DIRECT_MIX -> "Ses gelmiyor. Bir şarkı başlatın veya 'Mikrofon' modunu deneyin."
+                    AudioSource.SYSTEM_AUDIO -> "Uygulama sesi kısıtlamış olabilir (DRM). 'Direkt Müzik' veya 'Mikrofon' deneyin."
+                    AudioSource.MICROPHONE -> "Ortam sesi çok düşük. Müziğin sesini açın veya hassasiyeti artırın."
+                }
+            } else {
+                current.statusHint
+            }
+        }
+
         val colors = activePaletteColors()
         val c0 = colors.getOrElse(0) { Triple(0, 229, 255) }
         val c1 = colors.getOrElse(1) { c0 }
@@ -155,14 +184,14 @@ class MusicSyncEngine(
                 paletteIndex = (paletteIndex + 1) % colors.size
             }
         } else {
-            beatPulse = (beatPulse * 0.78f).coerceAtLeast(0f)
+            beatPulse = (beatPulse * 0.72f).coerceAtLeast(0f)
         }
 
         val minB = current.minBrightness.toFloat()
         val (targetR, targetG, targetB, targetBright) = when (current.mode) {
             MusicMode.BEAT_PULSE -> {
                 val col = colors[paletteIndex % colors.size]
-                val bright = minB + (100f - minB) * (frame.bass * 0.65f + beatPulse * 0.6f).coerceIn(0f, 1f)
+                val bright = minB + (100f - minB) * (frame.bass * 0.55f + beatPulse * 0.75f).coerceIn(0f, 1f)
                 Quad(col.first.toFloat(), col.second.toFloat(), col.third.toFloat(), bright)
             }
 
@@ -174,20 +203,20 @@ class MusicSyncEngine(
                 val r = (c0.first * wb + c1.first * wm + c2.first * wt).coerceIn(0f, 255f)
                 val g = (c0.second * wb + c1.second * wm + c2.second * wt).coerceIn(0f, 255f)
                 val b = (c0.third * wb + c1.third * wm + c2.third * wt).coerceIn(0f, 255f)
-                val drive = (frame.energy * 0.75f + beatPulse * 0.45f).coerceIn(0f, 1f)
+                val drive = (frame.energy * 0.7f + beatPulse * 0.55f).coerceIn(0f, 1f)
                 val bright = minB + (100f - minB) * drive
                 Quad(r, g, b, bright)
             }
 
             MusicMode.BEAT_CYCLE -> {
                 val col = colors[paletteIndex % colors.size]
-                val drive = (frame.energy * 0.6f + frame.bass * 0.4f + beatPulse * 0.35f).coerceIn(0f, 1f)
+                val drive = (frame.energy * 0.55f + frame.bass * 0.45f + beatPulse * 0.45f).coerceIn(0f, 1f)
                 val bright = minB + (100f - minB) * drive
                 Quad(col.first.toFloat(), col.second.toFloat(), col.third.toFloat(), bright)
             }
 
             MusicMode.AMBIENT_FLOW -> {
-                ambientPhase += 0.025 + frame.energy * 0.05
+                ambientPhase += 0.03 + frame.energy * 0.06
                 val t = ((sin(ambientPhase) + 1.0) * 0.5).toFloat()
                 val (r, g, b) = if (t < 0.5f) {
                     val f = t * 2f
@@ -204,16 +233,18 @@ class MusicSyncEngine(
                         c1.third + (c2.third - c1.third) * f
                     )
                 }
-                val bright = minB + (100f - minB) * (0.28f + frame.energy * 0.72f).coerceIn(0f, 1f)
+                val bright = minB + (100f - minB) * (0.25f + frame.energy * 0.75f).coerceIn(0f, 1f)
                 Quad(r, g, b, bright)
             }
         }
 
-        val alpha = (1f - current.smoothing).coerceIn(0.08f, 0.95f)
+        val alpha = (1f - current.smoothing).coerceIn(0.12f, 0.96f)
+        // Snappier attack when beat hits
+        val brightAlpha = if (targetBright > smoothBright) (alpha * 1.4f).coerceAtMost(0.98f) else alpha
         smoothR += (targetR - smoothR) * alpha
         smoothG += (targetG - smoothG) * alpha
         smoothB += (targetB - smoothB) * alpha
-        smoothBright += (targetBright - smoothBright) * alpha
+        smoothBright += (targetBright - smoothBright) * brightAlpha
 
         val outR = smoothR.toInt().coerceIn(0, 255)
         val outG = smoothG.toInt().coerceIn(0, 255)
@@ -223,15 +254,16 @@ class MusicSyncEngine(
         _state.update {
             it.copy(
                 bars = frame.bars,
-                isBeatFlash = beatPulse > 0.55f,
+                isBeatFlash = beatPulse > 0.50f,
+                signalActive = hasSignal,
+                statusHint = newHint,
                 previewR = outR,
                 previewG = outG,
                 previewB = outB
             )
         }
 
-        val now = System.currentTimeMillis()
-        if (now - lastBlePushMs >= 38L) {
+        if (now - lastBlePushMs >= 50L) {
             lastBlePushMs = now
             if (bleManager.state.value.isConnected) {
                 bleManager.setColorAndBrightnessFast(outR, outG, outB, outBright)

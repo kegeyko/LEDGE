@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -72,6 +73,7 @@ import com.ledge.app.ui.screens.MusicScreen
 import com.ledge.app.ui.screens.SettingsScreen
 import com.ledge.app.ui.theme.LedgeColors
 import com.ledge.app.ui.theme.LedgeTheme
+import com.ledge.app.updater.UpdateState
 
 private enum class LedgeTab(val label: String, val icon: ImageVector) {
     COLOR("Renk", Icons.Rounded.ColorLens),
@@ -104,6 +106,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     val favoriteKeys by viewModel.favoriteEffectKeys.collectAsStateWithLifecycle()
     val autoReconnect by viewModel.autoReconnect.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
@@ -159,11 +162,13 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
             viewModel.musicEngine.setError("Ses izni verilmedi. Ayarlardan Mikrofon iznini açın.")
             return@rememberLauncherForActivityResult
         }
-        if (musicState.source == AudioSource.SYSTEM_AUDIO) {
-            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
-        } else {
-            viewModel.startMicAudioSync()
+        when (viewModel.musicState.value.source) {
+            AudioSource.DIRECT_MIX -> viewModel.startDirectMixSync()
+            AudioSource.MICROPHONE -> viewModel.startMicAudioSync()
+            AudioSource.SYSTEM_AUDIO -> {
+                val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+            }
         }
     }
 
@@ -176,6 +181,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
         } else {
             permissionLauncher.launch(blePermissions)
         }
+        viewModel.checkForUpdates(silent = true)
     }
 
     fun openScanner() {
@@ -204,11 +210,13 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (musicState.source == AudioSource.SYSTEM_AUDIO) {
-            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
-        } else {
-            viewModel.startMicAudioSync()
+        when (viewModel.musicState.value.source) {
+            AudioSource.DIRECT_MIX -> viewModel.startDirectMixSync()
+            AudioSource.MICROPHONE -> viewModel.startMicAudioSync()
+            AudioSource.SYSTEM_AUDIO -> {
+                val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+            }
         }
     }
 
@@ -315,6 +323,54 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         }
                     }
 
+                    // In-app Update Banner
+                    when (val upd = updateState) {
+                        is UpdateState.Available -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LedgeColors.Success.copy(alpha = 0.14f))
+                                    .border(1.dp, LedgeColors.Success.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .clickable { viewModel.downloadAndInstallUpdate(context) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Yeni sürüm v${upd.version} hazır — Güncellemek için dokun",
+                                    color = Color(0xFFB9F6CA),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        is UpdateState.Downloading -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LedgeColors.Surface)
+                                    .border(1.dp, LedgeColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "v${upd.version} indiriliyor... %${(upd.progress * 100).toInt()}",
+                                    color = LedgeColors.TextPrimary,
+                                    fontSize = 12.sp
+                                )
+                                LinearProgressIndicator(
+                                    progress = { upd.progress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = accentColor
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+
                     // Disconnect / Error banner so user never drags dead controls blindly!
                     if (!bleState.isConnected) {
                         Row(
@@ -380,6 +436,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
 
                     LedgeTab.MUSIC -> MusicScreen(
                         isConnected = bleState.isConnected,
+                        txCount = bleState.txCount,
                         musicState = musicState,
                         nowPlaying = nowPlaying,
                         onSelectSource = { viewModel.setMusicSource(it) },
@@ -409,6 +466,8 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         bleState = bleState,
                         autoReconnect = autoReconnect,
                         timerState = timerState,
+                        updateState = updateState,
+                        initialGithubToken = viewModel.preferences.githubToken ?: "",
                         onOpenScanner = { openScanner() },
                         onDisconnect = { viewModel.disconnectDevice() },
                         onAutoReconnectChange = { viewModel.setAutoReconnect(it) },
@@ -416,7 +475,11 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         onRunRgbTest = { viewModel.runRgbTest() },
                         onStartSleepFade = { viewModel.startSleepFade(it) },
                         onStartSunriseFade = { viewModel.startSunriseFade(it) },
-                        onCancelTimer = { viewModel.cancelTimer() }
+                        onCancelTimer = { viewModel.cancelTimer() },
+                        onCheckUpdates = { viewModel.checkForUpdates(silent = false) },
+                        onDownloadUpdate = { viewModel.downloadAndInstallUpdate(context) },
+                        onInstallReadyUpdate = { viewModel.installReadyUpdate(context) },
+                        onSaveGithubToken = { viewModel.saveGithubToken(it) }
                     )
                 }
             }

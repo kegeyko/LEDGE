@@ -4,6 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val keystoreFileProp = project.findProperty("KEYSTORE_FILE") as? String
+val keystorePasswordProp = project.findProperty("KEYSTORE_PASSWORD") as? String
+val keyAliasProp = project.findProperty("KEY_ALIAS") as? String
+val keyPasswordProp = project.findProperty("KEY_PASSWORD") as? String
+val hasReleaseKeystore = !keystoreFileProp.isNullOrBlank() &&
+    !keystorePasswordProp.isNullOrBlank() &&
+    !keyAliasProp.isNullOrBlank() &&
+    !keyPasswordProp.isNullOrBlank()
+
 android {
     namespace = "com.ledge.app"
     compileSdk = 34
@@ -12,15 +21,33 @@ android {
         applicationId = "com.ledge.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 2
+        versionName = (project.findProperty("APP_VERSION_NAME") as? String) ?: "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(keystoreFileProp!!)
+                storePassword = keystorePasswordProp
+                keyAlias = keyAliasProp
+                keyPassword = keyPasswordProp
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -39,6 +66,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

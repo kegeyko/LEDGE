@@ -43,16 +43,20 @@ class LedgePreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_RGB_ORDER, value.name).apply()
 
     var musicSensitivity: Float
-        get() = prefs.getFloat(KEY_MUSIC_SENSITIVITY, 0.65f)
+        get() = prefs.getFloat(KEY_MUSIC_SENSITIVITY, 0.72f)
         set(value) = prefs.edit().putFloat(KEY_MUSIC_SENSITIVITY, value.coerceIn(0.1f, 1f)).apply()
 
     var musicSmoothing: Float
-        get() = prefs.getFloat(KEY_MUSIC_SMOOTHING, 0.45f)
+        get() = prefs.getFloat(KEY_MUSIC_SMOOTHING, 0.35f)
         set(value) = prefs.edit().putFloat(KEY_MUSIC_SMOOTHING, value.coerceIn(0.05f, 0.92f)).apply()
 
     var musicMinBrightness: Int
-        get() = prefs.getInt(KEY_MUSIC_MIN_BRIGHTNESS, 18)
+        get() = prefs.getInt(KEY_MUSIC_MIN_BRIGHTNESS, 12)
         set(value) = prefs.edit().putInt(KEY_MUSIC_MIN_BRIGHTNESS, value.coerceIn(0, 80)).apply()
+
+    var githubToken: String?
+        get() = prefs.getString(KEY_GITHUB_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_GITHUB_TOKEN, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
 
     var favoriteEffectKeys: Set<String>
         get() = prefs.getStringSet(KEY_FAVORITE_EFFECTS, emptySet())?.toSet() ?: emptySet()
@@ -108,6 +112,7 @@ class LedgePreferences(context: Context) {
         private const val KEY_MUSIC_MIN_BRIGHTNESS = "music_min_brightness"
         private const val KEY_CUSTOM_SCENES = "custom_scenes"
         private const val KEY_FAVORITE_EFFECTS = "favorite_effects"
+        private const val KEY_GITHUB_TOKEN = "github_token"
 
         val builtInScenes: List<LedScene> = listOf(
             LedScene("builtin_gaming", "Oyun", 139, 92, 246, 95),

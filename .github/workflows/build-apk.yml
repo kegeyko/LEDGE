@@ -29,11 +29,51 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Decode persistent signing keystore
+        if: ${{ secrets.LEDGE_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.LEDGE_KEYSTORE_BASE64 }}
+          KEYSTORE_PW_RAW: ${{ secrets.LEDGE_KEYSTORE_PASSWORD }}
+        run: |
+          KEYSTORE_PW="$(printf '%s' "$KEYSTORE_PW_RAW" | tr -d '\r\n')"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/ledge.p12"
+          ALIAS=$(keytool -list -keystore "$RUNNER_TEMP/ledge.p12" -storetype PKCS12 -storepass "$KEYSTORE_PW" \
+            | awk -F, '/PrivateKeyEntry/ {print $1; exit}')
+          if [ -z "$ALIAS" ]; then
+            echo "ERROR: Could not detect alias inside ledge.p12"
+            exit 1
+          fi
+          echo "Detected keystore alias: $ALIAS"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/ledge.p12" >> "$GITHUB_ENV"
+          echo "KEYSTORE_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PW_RAW: ${{ secrets.LEDGE_KEYSTORE_PASSWORD }}
+        run: |
+          KEYSTORE_PW="$(printf '%s' "$KEYSTORE_PW_RAW" | tr -d '\r\n')"
+          VERSION_CODE=$((10 + ${{ github.run_number }}))
+          VERSION_NAME="1.1.${{ github.run_number }}"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Building LEDGE v$VERSION_NAME (code $VERSION_CODE)..."
+          if [ -n "${KEYSTORE_PATH:-}" ]; then
+            gradle assembleRelease --stacktrace \
+              -PAPP_VERSION_CODE="$VERSION_CODE" \
+              -PAPP_VERSION_NAME="$VERSION_NAME" \
+              -PKEYSTORE_FILE="$KEYSTORE_PATH" \
+              -PKEYSTORE_PASSWORD="$KEYSTORE_PW" \
+              -PKEY_ALIAS="$KEYSTORE_ALIAS" \
+              -PKEY_PASSWORD="$KEYSTORE_PW"
+          else
+            gradle assembleRelease --stacktrace \
+              -PAPP_VERSION_CODE="$VERSION_CODE" \
+              -PAPP_VERSION_NAME="$VERSION_NAME"
+          fi
 
       - name: Prepare LEDGE.apk
-        run: cp app/build/outputs/apk/debug/app-debug.apk LEDGE.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk LEDGE.apk
+          ls -lh LEDGE.apk
 
       - name: Upload LEDGE APK
         uses: actions/upload-artifact@v4
@@ -47,9 +87,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
+          TAG="v${VERSION_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" LEDGE.apk --clobber
           else
-            gh release create "$TAG" LEDGE.apk --title "LEDGE $TAG" --notes "MELK-OA10 / Magic Lantern Native Kotlin Android uygulaması. Doğrudan LEDGE.apk dosyasını indirip kurabilirsiniz."
+            gh release create "$TAG" LEDGE.apk \
+              --title "LEDGE $TAG" \
+              --notes "Müzik senkronizasyonu (Direkt Müzik / Visualizer + Mikrofon + Sistem Sesi + AGC), BLE yazma kuyruğu düzeltmesi, R8 küçültülmüş imzalı APK ve uygulama içi güncelleme kontrolü."
           fi

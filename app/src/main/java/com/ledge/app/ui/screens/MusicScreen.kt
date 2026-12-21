@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import com.ledge.app.ui.theme.LedgeColors
 @Composable
 fun MusicScreen(
     isConnected: Boolean,
+    txCount: Long,
     musicState: MusicUiState,
     nowPlaying: NowPlayingInfo,
     onSelectSource: (AudioSource) -> Unit,
@@ -92,7 +94,46 @@ fun MusicScreen(
             isBeatFlash = musicState.isBeatFlash
         )
 
-        // Source switcher
+        // Live signal & BLE TX status strip
+        if (musicState.isActive) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(LedgeColors.Surface)
+                    .border(1.dp, LedgeColors.Border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (musicState.signalActive) LedgeColors.Success else LedgeColors.Warning)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (musicState.signalActive) {
+                            "${musicState.source.label} • Ses alınıyor"
+                        } else {
+                            "${musicState.source.label} • Ses bekleniyor"
+                        },
+                        color = LedgeColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text(
+                    text = if (isConnected) "TX: $txCount" else "Bağlı değil",
+                    color = LedgeColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // 3-way Source switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -104,28 +145,34 @@ fun MusicScreen(
         ) {
             AudioSource.entries.forEach { src ->
                 val selected = musicState.source == src
-                Row(
+                val icon = when (src) {
+                    AudioSource.DIRECT_MIX -> Icons.Rounded.MusicNote
+                    AudioSource.MICROPHONE -> Icons.Rounded.Mic
+                    AudioSource.SYSTEM_AUDIO -> Icons.Rounded.SurroundSound
+                }
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) LedgeColors.SurfaceElevated else Color.Transparent)
                         .clickable { onSelectSource(src) }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 9.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = if (src == AudioSource.SYSTEM_AUDIO) Icons.Rounded.MusicNote else Icons.Rounded.Mic,
+                        imageVector = icon,
                         contentDescription = null,
                         tint = if (selected) previewColor else LedgeColors.TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = src.label,
                         color = if (selected) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 14.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -155,12 +202,26 @@ fun MusicScreen(
                 text = when {
                     musicState.isActive -> "Senkronizasyonu Durdur"
                     !isConnected -> "Önce LED'e Bağlan"
-                    musicState.source == AudioSource.SYSTEM_AUDIO -> "Çalan Şarkıyı Dinle & Başlat"
-                    else -> "Mikrofon ile Başlat"
+                    musicState.source == AudioSource.DIRECT_MIX -> "Direkt Müzik ile Başlat"
+                    musicState.source == AudioSource.MICROPHONE -> "Mikrofon ile Başlat"
+                    else -> "Sistem Sesi ile Başlat"
                 },
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
             )
+        }
+
+        musicState.statusHint?.let { hint ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LedgeColors.Warning.copy(alpha = 0.14f))
+                    .border(1.dp, LedgeColors.Warning.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(12.dp)
+            ) {
+                Text(text = hint, color = Color(0xFFFFDF99), fontSize = 12.sp)
+            }
         }
 
         musicState.errorMessage?.let { err ->

@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -16,6 +17,7 @@ import android.os.Build
 import com.ledge.app.data.LedgePreferences
 import com.ledge.app.protocol.MelkProtocol
 import com.ledge.app.protocol.RgbOrder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 enum class ConnectionStatus {
@@ -59,7 +62,8 @@ data class BleState(
     val speed: Int = 60,
     val rgbOrder: RgbOrder = RgbOrder.RGB,
     val lastError: String? = null,
-    val lastCommandHex: String? = null
+    val lastCommandHex: String? = null,
+    val txCount: Long = 0L
 ) {
     val isConnected: Boolean get() = connectionStatus == ConnectionStatus.CONNECTED
 }
@@ -92,6 +96,9 @@ class BleLedManager(
     private var scanTimeoutJob: Job? = null
     private val discoveredMap = ConcurrentHashMap<String, ScannedLedDevice>()
 
+    @Volatile
+    private var pendingWrite: CompletableDeferred<Unit>? = null
+
     // Priority queue for discrete commands (power, effects, brightness, calibration)
     private val priorityChannel = Channel<ByteArray>(capacity = 32)
     // Conflated slot for rapid color updates (color wheel drag, music sync, software effects)
@@ -114,7 +121,7 @@ class BleLedManager(
                     continue
                 }
                 val elapsed = System.currentTimeMillis() - lastWriteTime
-                val minGap = 35L
+                val minGap = 50L
                 if (elapsed < minGap) {
                     delay(minGap - elapsed)
                 }
@@ -251,6 +258,8 @@ class BleLedManager(
     private fun closeGattOnly() {
         rssiJob?.cancel()
         writeChar = null
+        pendingWrite?.complete(Unit)
+        pendingWrite = null
         runCatching {
             gatt?.disconnect()
             gatt?.close()
@@ -268,6 +277,8 @@ class BleLedManager(
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     rssiJob?.cancel()
                     writeChar = null
+                    pendingWrite?.complete(Unit)
+                    pendingWrite = null
                     runCatching { gatt.close() }
                     this@BleLedManager.gatt = null
 
@@ -306,7 +317,6 @@ class BleLedManager(
             }
 
             writeChar = characteristic
-            // Persist verified LED device
             preferences.lastDeviceAddress = gatt.device.address
             val finalName = _state.value.connectedName ?: gatt.device.name ?: "MELK-OA10"
             preferences.lastDeviceName = finalName
@@ -321,6 +331,14 @@ class BleLedManager(
                 )
             }
             startRssiPolling(gatt)
+        }
+
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            pendingWrite?.complete(Unit)
         }
 
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
@@ -367,7 +385,25 @@ class BleLedManager(
     }
 
     @Suppress("DEPRECATION")
-    private fun writeRawNow(payload: ByteArray) {
+    private fun attemptCharacteristicWrite(
+        activeGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        payload: ByteArray,
+        writeType: Int
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val res = activeGatt.writeCharacteristic(characteristic, payload, writeType)
+                res == BluetoothStatusCodes.SUCCESS
+            } else {
+                characteristic.writeType = writeType
+                characteristic.value = payload
+                activeGatt.writeCharacteristic(characteristic)
+            }
+        }.getOrDefault(false)
+    }
+
+    private suspend fun writeRawNow(payload: ByteArray) {
         val activeGatt = gatt ?: return
         val characteristic = writeChar ?: return
         val supportsNoResponse =
@@ -378,15 +414,28 @@ class BleLedManager(
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
 
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                activeGatt.writeCharacteristic(characteristic, payload, writeType)
-            } else {
-                characteristic.writeType = writeType
-                characteristic.value = payload
-                activeGatt.writeCharacteristic(characteristic)
+        val done = CompletableDeferred<Unit>()
+        pendingWrite = done
+
+        var started = attemptCharacteristicWrite(activeGatt, characteristic, payload, writeType)
+        if (!started) {
+            // Android GATT mDeviceBusy can briefly reject rapid writes; retry once after short pause
+            delay(25L)
+            started = attemptCharacteristicWrite(activeGatt, characteristic, payload, writeType)
+        }
+
+        if (started) {
+            // Wait for onCharacteristicWrite callback (with safety timeout so loop never deadlocks)
+            withTimeoutOrNull(120L) { done.await() }
+            _state.update {
+                it.copy(
+                    lastCommandHex = MelkProtocol.toHexString(payload),
+                    txCount = it.txCount + 1L
+                )
             }
-            _state.update { it.copy(lastCommandHex = MelkProtocol.toHexString(payload)) }
+        }
+        if (pendingWrite === done) {
+            pendingWrite = null
         }
     }
 
@@ -441,11 +490,18 @@ class BleLedManager(
         val rr = r.coerceIn(0, 255)
         val gg = g.coerceIn(0, 255)
         val bb = b.coerceIn(0, 255)
-        val scale = brightnessPercent.coerceIn(0, 100) / 100f
+        val clampedBright = brightnessPercent.coerceIn(0, 100)
+        val scale = if (clampedBright == 0) 0f else (clampedBright / 100f).coerceAtLeast(0.05f)
         // Pre-scale RGB directly for silky single-packet music/effect frames!
-        val sr = (rr * scale).toInt().coerceIn(0, 255)
-        val sg = (gg * scale).toInt().coerceIn(0, 255)
-        val sb = (bb * scale).toInt().coerceIn(0, 255)
+        var sr = (rr * scale).toInt().coerceIn(0, 255)
+        var sg = (gg * scale).toInt().coerceIn(0, 255)
+        var sb = (bb * scale).toInt().coerceIn(0, 255)
+        if (clampedBright > 0 && sr == 0 && sg == 0 && sb == 0) {
+            val maxC = maxOf(rr, gg, bb).coerceAtLeast(1)
+            sr = if (rr == maxC) 12 else 0
+            sg = if (gg == maxC) 12 else 0
+            sb = if (bb == maxC) 12 else 0
+        }
         _state.update {
             it.copy(currentR = rr, currentG = gg, currentB = bb, isPowerOn = true)
         }
