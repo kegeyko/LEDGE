@@ -30,11 +30,14 @@ jobs:
           gradle-version: '8.7'
 
       - name: Decode persistent signing keystore
-        if: ${{ secrets.LEDGE_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.LEDGE_KEYSTORE_BASE64 }}
           KEYSTORE_PW_RAW: ${{ secrets.LEDGE_KEYSTORE_PASSWORD }}
         run: |
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PW_RAW:-}" ]; then
+            echo "No release keystore secrets configured; falling back to debug signing."
+            exit 0
+          fi
           KEYSTORE_PW="$(printf '%s' "$KEYSTORE_PW_RAW" | tr -d '\r\n')"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/ledge.p12"
           ALIAS=$(keytool -list -keystore "$RUNNER_TEMP/ledge.p12" -storetype PKCS12 -storepass "$KEYSTORE_PW" \
