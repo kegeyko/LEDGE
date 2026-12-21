@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">LEDGE</string>
+    <string name="tile_label">LEDGE</string>
+    <string name="now_playing_service_label">LEDGE Albüm Kapağı Renkleri</string>
+    <string name="music_channel_name">Müzik Senkronizasyonu</string>
+    <string name="music_channel_desc">LED şeridi çalan müzikle senkronize ederken çalışır.</string>
+</resources>

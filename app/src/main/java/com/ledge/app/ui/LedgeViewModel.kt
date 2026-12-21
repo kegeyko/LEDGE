@@ -1,0 +1,202 @@
+package com.ledge.app.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import com.ledge.app.LedgeApplication
+import com.ledge.app.audio.AudioCaptureService
+import com.ledge.app.audio.AudioSource
+import com.ledge.app.audio.MusicMode
+import com.ledge.app.audio.MusicUiState
+import com.ledge.app.ble.BleState
+import com.ledge.app.data.LedScene
+import com.ledge.app.data.LedgePreferences
+import com.ledge.app.effects.SoftwareEffect
+import com.ledge.app.effects.TimerState
+import com.ledge.app.media.NowPlayingInfo
+import com.ledge.app.media.NowPlayingState
+import com.ledge.app.protocol.HardwareEffect
+import com.ledge.app.protocol.MelkProtocol
+import com.ledge.app.protocol.RgbOrder
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
+
+class LedgeViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as LedgeApplication
+    val preferences = app.preferences
+    val bleManager = app.bleManager
+    val musicEngine = app.musicEngine
+    val softwareEffectEngine = app.softwareEffectEngine
+    val timerController = app.timerController
+
+    val bleState: StateFlow<BleState> = bleManager.state
+    val musicState: StateFlow<MusicUiState> = musicEngine.state
+    val nowPlaying: StateFlow<NowPlayingInfo> = NowPlayingState.state
+    val activeSoftwareEffect: StateFlow<SoftwareEffect?> = softwareEffectEngine.activeEffect
+    val timerState: StateFlow<TimerState> = timerController.state
+
+    private val _scenes = MutableStateFlow(
+        LedgePreferences.builtInScenes + preferences.loadCustomScenes()
+    )
+    val scenes: StateFlow<List<LedScene>> = _scenes.asStateFlow()
+
+    private val _favoriteEffectKeys = MutableStateFlow(preferences.favoriteEffectKeys)
+    val favoriteEffectKeys: StateFlow<Set<String>> = _favoriteEffectKeys.asStateFlow()
+
+    private val _activeHardwareEffectKey = MutableStateFlow<String?>(null)
+    val activeHardwareEffectKey: StateFlow<String?> = _activeHardwareEffectKey.asStateFlow()
+
+    private val _autoReconnect = MutableStateFlow(preferences.autoReconnect)
+    val autoReconnect: StateFlow<Boolean> = _autoReconnect.asStateFlow()
+
+    fun tryAutoConnect() {
+        bleManager.autoConnectLastDevice()
+    }
+
+    fun startScan() = bleManager.startScan()
+    fun stopScan() = bleManager.stopScan()
+    fun connectDevice(address: String, name: String) = bleManager.connect(address, name)
+    fun disconnectDevice() = bleManager.disconnect()
+    fun clearBleError() = bleManager.clearError()
+
+    fun setAutoReconnect(enabled: Boolean) {
+        preferences.autoReconnect = enabled
+        _autoReconnect.value = enabled
+    }
+
+    fun togglePower() {
+        if (bleManager.state.value.isPowerOn) {
+            stopAllDynamicModes()
+            bleManager.setPower(false)
+        } else {
+            bleManager.setPower(true)
+        }
+    }
+
+    fun setColor(r: Int, g: Int, b: Int, fast: Boolean = true) {
+        stopAllDynamicModes()
+        bleManager.setColor(r, g, b, fast = fast)
+    }
+
+    fun setKelvin(kelvin: Int) {
+        val (r, g, b) = MelkProtocol.kelvinToRgb(kelvin)
+        setColor(r, g, b, fast = true)
+    }
+
+    fun setBrightness(percent: Int) {
+        bleManager.setBrightness(percent, fast = true)
+    }
+
+    fun setSpeed(percent: Int) {
+        bleManager.setSpeed(percent)
+    }
+
+    fun applyScene(scene: LedScene) {
+        stopAllDynamicModes()
+        bleManager.setPower(true)
+        bleManager.setColor(scene.r, scene.g, scene.b, fast = false)
+        bleManager.setBrightness(scene.brightness, fast = false)
+    }
+
+    fun saveCurrentAsScene(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val s = bleManager.state.value
+        val newScene = LedScene(
+            id = "custom_${UUID.randomUUID()}",
+            name = trimmed,
+            r = s.currentR,
+            g = s.currentG,
+            b = s.currentB,
+            brightness = s.brightness,
+            isCustom = true
+        )
+        val updated = _scenes.value + newScene
+        _scenes.value = updated
+        preferences.saveCustomScenes(updated)
+    }
+
+    fun deleteCustomScene(sceneId: String) {
+        val updated = _scenes.value.filterNot { it.id == sceneId && it.isCustom }
+        _scenes.value = updated
+        preferences.saveCustomScenes(updated)
+    }
+
+    fun startSoftwareEffect(effect: SoftwareEffect) {
+        stopMusicSync()
+        _activeHardwareEffectKey.value = null
+        softwareEffectEngine.start(effect)
+    }
+
+    fun stopSoftwareEffect() {
+        softwareEffectEngine.stop()
+    }
+
+    fun triggerHardwareEffect(modeId: Int, subType: Int) {
+        stopMusicSync()
+        softwareEffectEngine.stop()
+        _activeHardwareEffectKey.value = "$subType:$modeId"
+        bleManager.setHardwareEffect(modeId, subType)
+    }
+
+    fun toggleFavoriteEffect(effect: HardwareEffect) {
+        val current = _favoriteEffectKeys.value.toMutableSet()
+        if (!current.add(effect.key)) {
+            current.remove(effect.key)
+        }
+        _favoriteEffectKeys.value = current
+        preferences.favoriteEffectKeys = current
+    }
+
+    fun setMusicSource(source: AudioSource) = musicEngine.setSource(source)
+    fun setMusicMode(mode: MusicMode) = musicEngine.setMode(mode)
+    fun setMusicPalette(paletteId: String) = musicEngine.setPalette(paletteId)
+    fun setMusicSensitivity(value: Float) = musicEngine.setSensitivity(value)
+    fun setMusicSmoothing(value: Float) = musicEngine.setSmoothing(value)
+    fun setMusicMinBrightness(percent: Int) = musicEngine.setMinBrightness(percent)
+    fun setHardwareMic(enabled: Boolean) {
+        if (enabled) {
+            stopMusicSync()
+            softwareEffectEngine.stop()
+        }
+        musicEngine.setHardwareMic(enabled)
+    }
+    fun setHardwareMicSensitivity(percent: Int) = musicEngine.setHardwareMicSensitivity(percent)
+
+    fun startSystemAudioSync(resultCode: Int, data: Intent) {
+        _activeHardwareEffectKey.value = null
+        AudioCaptureService.startSystem(getApplication(), resultCode, data)
+    }
+
+    fun startMicAudioSync() {
+        _activeHardwareEffectKey.value = null
+        AudioCaptureService.startMic(getApplication())
+    }
+
+    fun stopMusicSync() {
+        if (musicEngine.state.value.isActive) {
+            AudioCaptureService.stop(getApplication())
+        }
+    }
+
+    fun startSleepFade(minutes: Int) = timerController.startSleepFade(minutes)
+    fun startSunriseFade(minutes: Int) {
+        stopAllDynamicModes()
+        timerController.startSunriseFade(minutes)
+    }
+    fun cancelTimer() = timerController.cancel()
+
+    fun setRgbOrder(order: RgbOrder) = bleManager.setRgbOrder(order)
+    fun runRgbTest() {
+        stopAllDynamicModes()
+        bleManager.runRgbTestSequence()
+    }
+
+    private fun stopAllDynamicModes() {
+        softwareEffectEngine.stop()
+        _activeHardwareEffectKey.value = null
+        stopMusicSync()
+    }
+}
