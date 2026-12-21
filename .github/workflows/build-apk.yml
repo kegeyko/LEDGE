@@ -1,5 +1,8 @@
 name: Build LEDGE APK
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main, master ]
@@ -38,3 +41,15 @@ jobs:
           name: LEDGE-APK
           path: LEDGE.apk
           retention-days: 30
+
+      - name: Publish LEDGE.apk to GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" LEDGE.apk --clobber
+          else
+            gh release create "$TAG" LEDGE.apk --title "LEDGE $TAG" --notes "MELK-OA10 / Magic Lantern Native Kotlin Android uygulaması. Doğrudan LEDGE.apk dosyasını indirip kurabilirsiniz."
+          fi
