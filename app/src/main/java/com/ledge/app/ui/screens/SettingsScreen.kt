@@ -77,7 +77,7 @@ fun SettingsScreen(
     onSaveGithubToken: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val accent = Color(bleState.currentR, bleState.currentG, bleState.currentB)
+    val accent = LedgeColors.DefaultAccent
     val notifEnabled = NowPlayingState.isNotificationAccessEnabled(context)
     var tokenInput by remember(initialGithubToken) { mutableStateOf(initialGithubToken) }
     var showTokenField by remember { mutableStateOf(false) }

@@ -64,6 +64,7 @@ fun ColorScreen(
 ) {
     val enabled = bleState.isConnected
     val currentColor = Color(bleState.currentR, bleState.currentG, bleState.currentB)
+    val uiAccent = LedgeColors.DefaultAccent
     var kelvinSlider by remember { mutableFloatStateOf(4000f) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var newSceneName by remember { mutableStateOf("") }
@@ -172,7 +173,7 @@ fun ColorScreen(
                     Icon(
                         imageVector = Icons.Rounded.BrightnessHigh,
                         contentDescription = null,
-                        tint = if (enabled) currentColor else LedgeColors.TextSecondary,
+                        tint = if (enabled) uiAccent else LedgeColors.TextSecondary,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -197,7 +198,7 @@ fun ColorScreen(
                 enabled = enabled,
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
-                    activeTrackColor = currentColor,
+                    activeTrackColor = uiAccent,
                     inactiveTrackColor = LedgeColors.SurfaceElevated
                 )
             )
@@ -376,7 +377,7 @@ fun ColorScreen(
                         showSaveDialog = false
                     }
                 ) {
-                    Text("Kaydet", color = currentColor)
+                    Text("Kaydet", color = uiAccent)
                 }
             },
             dismissButton = {

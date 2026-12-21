@@ -112,13 +112,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
 
-    val accentColor = remember(bleState.currentR, bleState.currentG, bleState.currentB, bleState.isConnected) {
-        if (bleState.isConnected) {
-            Color(bleState.currentR, bleState.currentG, bleState.currentB)
-        } else {
-            LedgeColors.DefaultAccent
-        }
-    }
+    val accentColor = LedgeColors.DefaultAccent
 
     val blePermissions = remember {
         buildList {

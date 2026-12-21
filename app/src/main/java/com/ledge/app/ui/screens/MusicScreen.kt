@@ -78,6 +78,7 @@ fun MusicScreen(
 ) {
     val context = LocalContext.current
     val previewColor = Color(musicState.previewR, musicState.previewG, musicState.previewB)
+    val uiAccent = LedgeColors.DefaultAccent
     val notifAccessGranted = NowPlayingState.isNotificationAccessEnabled(context)
 
     Column(
@@ -162,7 +163,7 @@ fun MusicScreen(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (selected) previewColor else LedgeColors.TextSecondary,
+                        tint = if (selected) uiAccent else LedgeColors.TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.height(3.dp))
@@ -187,7 +188,7 @@ fun MusicScreen(
                 .height(54.dp),
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (musicState.isActive) LedgeColors.Danger else previewColor,
+                containerColor = if (musicState.isActive) LedgeColors.Danger else uiAccent,
                 contentColor = if (musicState.isActive) Color.White else Color(0xFF06080F),
                 disabledContainerColor = LedgeColors.SurfaceElevated,
                 disabledContentColor = LedgeColors.TextSecondary
@@ -274,7 +275,7 @@ fun MusicScreen(
                     Icon(
                         imageVector = Icons.Rounded.Album,
                         contentDescription = null,
-                        tint = previewColor
+                        tint = uiAccent
                     )
                 }
             }
@@ -328,10 +329,10 @@ fun MusicScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) previewColor.copy(alpha = 0.16f) else LedgeColors.Surface)
+                            .background(if (selected) uiAccent.copy(alpha = 0.16f) else LedgeColors.Surface)
                             .border(
                                 1.dp,
-                                if (selected) previewColor else LedgeColors.Border,
+                                if (selected) uiAccent else LedgeColors.Border,
                                 RoundedCornerShape(18.dp)
                             )
                             .clickable { onSelectMode(mode) }
@@ -382,7 +383,7 @@ fun MusicScreen(
                         .background(LedgeColors.Surface)
                         .border(
                             1.5.dp,
-                            if (selected) previewColor else LedgeColors.Border,
+                            if (selected) uiAccent else LedgeColors.Border,
                             RoundedCornerShape(16.dp)
                         )
                         .clickable { onSelectPalette(palette.id) }
@@ -426,7 +427,7 @@ fun MusicScreen(
                 valueText = "%${(musicState.sensitivity * 100).toInt()}",
                 value = musicState.sensitivity,
                 range = 0.1f..1f,
-                accent = previewColor,
+                accent = uiAccent,
                 onValueChange = onSensitivityChange
             )
             LabeledSlider(
@@ -434,7 +435,7 @@ fun MusicScreen(
                 valueText = "%${(musicState.smoothing * 100).toInt()}",
                 value = musicState.smoothing,
                 range = 0.05f..0.92f,
-                accent = previewColor,
+                accent = uiAccent,
                 onValueChange = onSmoothingChange
             )
             LabeledSlider(
@@ -442,7 +443,7 @@ fun MusicScreen(
                 valueText = "%${musicState.minBrightness}",
                 value = musicState.minBrightness.toFloat(),
                 range = 0f..80f,
-                accent = previewColor,
+                accent = uiAccent,
                 onValueChange = { onMinBrightnessChange(it.toInt()) }
             )
         }
@@ -487,7 +488,7 @@ fun MusicScreen(
                     checked = musicState.hardwareMicEnabled,
                     onCheckedChange = onToggleHardwareMic,
                     enabled = isConnected,
-                    colors = SwitchDefaults.colors(checkedTrackColor = previewColor)
+                    colors = SwitchDefaults.colors(checkedTrackColor = uiAccent)
                 )
             }
             if (musicState.hardwareMicEnabled) {
@@ -497,7 +498,7 @@ fun MusicScreen(
                     valueText = "%${musicState.hardwareMicSensitivity}",
                     value = musicState.hardwareMicSensitivity.toFloat(),
                     range = 1f..100f,
-                    accent = previewColor,
+                    accent = uiAccent,
                     onValueChange = { onHardwareMicSensitivityChange(it.toInt()) }
                 )
             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ledge.app.ble.BleState
+import com.ledge.app.effects.EffectGroup
 import com.ledge.app.effects.SoftwareEffect
 import com.ledge.app.protocol.HardwareEffect
 import com.ledge.app.protocol.MelkProtocol
@@ -62,10 +64,32 @@ fun EffectsScreen(
     onSpeedChanged: (Int) -> Unit
 ) {
     val enabled = bleState.isConnected
-    val accent = Color(bleState.currentR, bleState.currentG, bleState.currentB)
+    val accent = LedgeColors.DefaultAccent
 
     var probeMode by remember { mutableIntStateOf(0x87) }
     var probeSubType by remember { mutableIntStateOf(0x03) }
+    // 0 = Tümü, 1 = Klasik, 2 = Sahne
+    var zenggeFilter by remember { mutableIntStateOf(0) }
+
+    val smartEffects = remember {
+        SoftwareEffect.entries.filter { it.group == EffectGroup.SMART }
+    }
+    val allZenggeEffects = remember {
+        SoftwareEffect.entries.filter { it.group != EffectGroup.SMART }
+    }
+    val classicCount = remember {
+        SoftwareEffect.entries.count { it.group == EffectGroup.ZENGGE_CLASSIC }
+    }
+    val sceneCount = remember {
+        SoftwareEffect.entries.count { it.group == EffectGroup.ZENGGE_SCENE }
+    }
+    val visibleZenggeEffects = remember(zenggeFilter) {
+        when (zenggeFilter) {
+            1 -> allZenggeEffects.filter { it.group == EffectGroup.ZENGGE_CLASSIC }
+            2 -> allZenggeEffects.filter { it.group == EffectGroup.ZENGGE_SCENE }
+            else -> allZenggeEffects
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -114,56 +138,86 @@ fun EffectsScreen(
             Spacer(Modifier.width(6.dp))
             Text("Akıllı Efektler (Yazılımsal)", color = LedgeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
-        SoftwareEffect.entries.chunked(2).forEach { rowItems ->
+        SoftwareEffectGrid(
+            effects = smartEffects,
+            activeEffect = activeSoftwareEffect,
+            enabled = enabled,
+            onStart = onStartSoftwareEffect,
+            onStop = onStopSoftwareEffect
+        )
+
+        // Dedicated Zengge Modes section
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(LedgeColors.Surface.copy(alpha = 0.65f))
+                .border(1.dp, LedgeColors.Border, RoundedCornerShape(22.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Palette, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "Zengge Modları",
+                        color = LedgeColors.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Zengge / Magic Home / Surplife klasik & sahne efektleri",
+                        color = LedgeColors.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            // Filter chips: Tümü / Klasik / Sahne
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                rowItems.forEach { effect ->
-                    val selected = activeSoftwareEffect == effect
-                    val effColor = Color(effect.accentHex)
-                    Column(
+                val chips = listOf(
+                    0 to "Tümü (${allZenggeEffects.size})",
+                    1 to "Klasik ($classicCount)",
+                    2 to "Sahne ($sceneCount)"
+                )
+                chips.forEach { (id, label) ->
+                    val selected = zenggeFilter == id
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) effColor.copy(alpha = 0.18f) else LedgeColors.Surface)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) accent.copy(alpha = 0.18f) else LedgeColors.SurfaceElevated)
                             .border(
-                                1.2.dp,
-                                if (selected) effColor else LedgeColors.Border,
-                                RoundedCornerShape(18.dp)
+                                1.dp,
+                                if (selected) accent else LedgeColors.Border,
+                                RoundedCornerShape(12.dp)
                             )
-                            .clickable(enabled = enabled) {
-                                if (selected) onStopSoftwareEffect() else onStartSoftwareEffect(effect)
-                            }
-                            .padding(14.dp)
+                            .clickable { zenggeFilter = id }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(effColor)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = effect.title,
-                                color = if (enabled) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                maxLines = 1
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = effect.subtitle,
-                            color = LedgeColors.TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            maxLines = 2
+                            text = label,
+                            color = if (selected) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
                         )
                     }
                 }
             }
+
+            SoftwareEffectGrid(
+                effects = visibleZenggeEffects,
+                activeEffect = activeSoftwareEffect,
+                enabled = enabled,
+                onStart = onStartSoftwareEffect,
+                onStop = onStopSoftwareEffect
+            )
         }
 
         // Effect Explorer (live 0x00..0xFF probe for MELK-OA10 firmware modes)
@@ -314,6 +368,74 @@ fun EffectsScreen(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SoftwareEffectGrid(
+    effects: List<SoftwareEffect>,
+    activeEffect: SoftwareEffect?,
+    enabled: Boolean,
+    onStart: (SoftwareEffect) -> Unit,
+    onStop: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        effects.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowItems.forEach { effect ->
+                    val selected = activeEffect == effect
+                    val effColor = Color(effect.accentHex)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) effColor.copy(alpha = 0.18f) else LedgeColors.Surface)
+                            .border(
+                                1.2.dp,
+                                if (selected) effColor else LedgeColors.Border,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable(enabled = enabled) {
+                                if (selected) onStop() else onStart(effect)
+                            }
+                            .padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(effColor)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = effect.title,
+                                color = if (enabled) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = effect.subtitle,
+                            color = LedgeColors.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
     }
 }
 
