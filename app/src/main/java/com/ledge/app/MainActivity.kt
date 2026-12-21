@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ledge.app.audio.AudioSource
 import com.ledge.app.ble.ConnectionStatus
 import com.ledge.app.ui.LedgeViewModel
+import com.ledge.app.ui.components.EgeSignatureMark
 import com.ledge.app.ui.screens.ColorScreen
 import com.ledge.app.ui.screens.DeviceScannerSheet
 import com.ledge.app.ui.screens.EffectsScreen
@@ -237,13 +238,19 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "LEDGE",
-                                color = LedgeColors.TextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.6.sp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "LEDGE",
+                                    color = LedgeColors.TextPrimary,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.6.sp
+                                )
+                                EgeSignatureMark(accentColor = accentColor)
+                            }
                             Row(
                                 modifier = Modifier
                                     .padding(top = 4.dp)
