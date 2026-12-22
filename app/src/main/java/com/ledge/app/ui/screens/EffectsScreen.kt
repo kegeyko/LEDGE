@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +64,7 @@ import com.ledge.app.ble.BleState
 import com.ledge.app.data.CustomEffect
 import com.ledge.app.data.CustomEffectStyle
 import com.ledge.app.effects.EffectGroup
+import com.ledge.app.effects.EffectPreviewFrame
 import com.ledge.app.effects.SoftwareEffect
 import com.ledge.app.protocol.HardwareEffect
 import com.ledge.app.protocol.MelkProtocol
@@ -81,6 +83,7 @@ fun EffectsScreen(
     bleState: BleState,
     activeSoftwareEffect: SoftwareEffect?,
     activeCustomEffectId: String?,
+    previewFrame: EffectPreviewFrame,
     customEffects: List<CustomEffect>,
     activeHardwareEffectKey: String?,
     favoriteKeys: Set<String>,
@@ -285,7 +288,7 @@ fun EffectsScreen(
                                 .clickable {
                                     if (designColors.size > 2) {
                                         designColors.removeAt(idx)
-                                        if (isPreviewing && enabled) {
+                                        if (isPreviewing) {
                                             onPreviewCustomEffect(designColors.toList(), designStyle)
                                         }
                                     }
@@ -320,7 +323,7 @@ fun EffectsScreen(
                                     .clickable {
                                         if (designColors.size < 6) {
                                             designColors.add(sw.colorInt)
-                                            if (isPreviewing && enabled) {
+                                            if (isPreviewing) {
                                                 onPreviewCustomEffect(designColors.toList(), designStyle)
                                             }
                                         }
@@ -355,7 +358,7 @@ fun EffectsScreen(
                                         .border(1.dp, if (selected) accent else LedgeColors.Border, RoundedCornerShape(11.dp))
                                         .clickable {
                                             designStyle = st
-                                            if (isPreviewing && enabled && designColors.size >= 2) {
+                                            if (isPreviewing && designColors.size >= 2) {
                                                 onPreviewCustomEffect(designColors.toList(), st)
                                             }
                                         }
@@ -384,7 +387,78 @@ fun EffectsScreen(
                     fontSize = 11.sp
                 )
 
-                // Preview / Stop + Save
+                // Live Effect Preview Bar (works both offline in-app and live on BLE strip!)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(LedgeColors.SurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (isPreviewing || activeCustomEffectId != null) accent.copy(alpha = 0.65f) else LedgeColors.Border,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isPreviewing) "Canlı Önizleme Aktif" else "Renk Akışı Önizleme",
+                            color = LedgeColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when {
+                                previewFrame.isActive && activeCustomEffectId != null -> "%${previewFrame.brightness}"
+                                enabled -> "Canlı LED + Ekran"
+                                else -> "Ekran Önizlemesi"
+                            },
+                            color = if (previewFrame.isActive && activeCustomEffectId != null) accent else LedgeColors.TextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                    val showLive = previewFrame.isActive && activeCustomEffectId != null
+                    val liveColor = if (showLive) {
+                        val a = (previewFrame.brightness / 100f).coerceIn(0f, 1f)
+                        Color(previewFrame.r, previewFrame.g, previewFrame.b).copy(alpha = a)
+                    } else {
+                        Color.Transparent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(LedgeColors.Background)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (showLive) {
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                liveColor.copy(alpha = (liveColor.alpha * 0.72f)),
+                                                liveColor,
+                                                liveColor.copy(alpha = (liveColor.alpha * 0.72f))
+                                            )
+                                        )
+                                    } else {
+                                        Brush.horizontalGradient(
+                                            designColors.map { Color(it) }.ifEmpty { listOf(accent, accent) }
+                                        )
+                                    }
+                                )
+                        )
+                    }
+                }
+
+                // Preview / Stop + Save (Preview works offline too!)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isPreviewing) {
                         Button(
@@ -399,7 +473,7 @@ fun EffectsScreen(
                     } else {
                         OutlinedButton(
                             onClick = { onPreviewCustomEffect(designColors.toList(), designStyle) },
-                            enabled = enabled && designColors.size >= 2,
+                            enabled = designColors.size >= 2,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = LedgeColors.TextPrimary, modifier = Modifier.size(16.dp))

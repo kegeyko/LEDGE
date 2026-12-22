@@ -69,6 +69,15 @@ enum class SoftwareEffect(
     ZENGGE_FLOWING_WATER("Akan Su", "Parıldayan buz mavisi dalgalar", 0xFF22D3EE, EffectGroup.ZENGGE_SCENE)
 }
 
+data class EffectPreviewFrame(
+    val isActive: Boolean = false,
+    val r: Int = 0,
+    val g: Int = 229,
+    val b: Int = 255,
+    val brightness: Int = 0,
+    val activeSegmentIndex: Int = 0
+)
+
 class SoftwareEffectEngine(
     private val bleManager: BleLedManager
 ) {
@@ -84,12 +93,17 @@ class SoftwareEffectEngine(
     private val _activeStripPlayback = MutableStateFlow(false)
     val activeStripPlayback: StateFlow<Boolean> = _activeStripPlayback.asStateFlow()
 
+    private val _previewFrame = MutableStateFlow(EffectPreviewFrame())
+    val previewFrame: StateFlow<EffectPreviewFrame> = _previewFrame.asStateFlow()
+
     fun startCustomEffect(effect: CustomEffect) {
         if (effect.colors.isEmpty()) return
         stop()
         _activeCustomEffectId.value = effect.id
-        bleManager.setPower(true)
-        bleManager.ensureFullHardwareBrightness()
+        if (bleManager.state.value.isConnected) {
+            bleManager.setPower(true)
+            bleManager.ensureFullHardwareBrightness()
+        }
 
         val palette = effect.colors.map { c ->
             Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
@@ -200,6 +214,15 @@ class SoftwareEffectEngine(
                     (maxBright * frame.relBright).toInt().coerceIn(1, 100)
                 }
 
+                _previewFrame.value = EffectPreviewFrame(
+                    isActive = true,
+                    r = frame.r,
+                    g = frame.g,
+                    b = frame.b,
+                    brightness = targetBrightness,
+                    activeSegmentIndex = phase.toInt().mod(n)
+                )
+
                 val changed = frame.r != lastSentR ||
                     frame.g != lastSentG ||
                     frame.b != lastSentB ||
@@ -217,7 +240,7 @@ class SoftwareEffectEngine(
                 }
 
                 tick++
-                delay(55L)
+                delay(65L)
             }
         }
     }
@@ -226,8 +249,10 @@ class SoftwareEffectEngine(
         if (pixels.isEmpty()) return
         stop()
         _activeStripPlayback.value = true
-        bleManager.setPower(true)
-        bleManager.ensureFullHardwareBrightness()
+        if (bleManager.state.value.isConnected) {
+            bleManager.setPower(true)
+            bleManager.ensureFullHardwareBrightness()
+        }
 
         val palette = pixels.map { c ->
             Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
@@ -245,17 +270,28 @@ class SoftwareEffectEngine(
             while (isActive) {
                 val speedFactor = 0.35f + (bleManager.state.value.speed / 100f) * 1.85f
                 val maxBright = bleManager.state.value.brightness.coerceIn(10, 100)
+                val activeIdx = phase.toInt().mod(n)
                 val c = if (smooth) {
                     val col = blendListEased(phase, palette)
-                    phase += 0.025f * speedFactor
+                    phase += 0.028f * speedFactor
                     col
                 } else {
-                    val col = palette[phase.toInt().mod(n)]
-                    phase += 0.055f * speedFactor
+                    val col = palette[activeIdx]
+                    phase += 0.060f * speedFactor
                     col
                 }
                 val isBlack = c.first < 4 && c.second < 4 && c.third < 4
                 val targetBright = if (isBlack) 0 else maxBright
+
+                _previewFrame.value = EffectPreviewFrame(
+                    isActive = true,
+                    r = c.first,
+                    g = c.second,
+                    b = c.third,
+                    brightness = targetBright,
+                    activeSegmentIndex = activeIdx
+                )
+
                 val changed = c.first != lastSentR ||
                     c.second != lastSentG ||
                     c.third != lastSentB ||
@@ -271,7 +307,7 @@ class SoftwareEffectEngine(
                 } else {
                     ticksSinceSend++
                 }
-                delay(55L)
+                delay(65L)
             }
         }
     }
@@ -509,6 +545,7 @@ class SoftwareEffectEngine(
         _activeEffect.value = null
         _activeCustomEffectId.value = null
         _activeStripPlayback.value = false
+        _previewFrame.value = EffectPreviewFrame()
     }
 
     private fun gradualFrame(r: Int, g: Int, b: Int, tick: Int, speedFactor: Float): Frame {

@@ -15,6 +15,7 @@ import com.ledge.app.data.CustomEffect
 import com.ledge.app.data.CustomEffectStyle
 import com.ledge.app.data.LedScene
 import com.ledge.app.data.LedgePreferences
+import com.ledge.app.effects.EffectPreviewFrame
 import com.ledge.app.effects.SoftwareEffect
 import com.ledge.app.effects.TimerState
 import com.ledge.app.media.NowPlayingInfo
@@ -49,6 +50,7 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     val activeSoftwareEffect: StateFlow<SoftwareEffect?> = softwareEffectEngine.activeEffect
     val activeCustomEffectId: StateFlow<String?> = softwareEffectEngine.activeCustomEffectId
     val activeStripPlayback: StateFlow<Boolean> = softwareEffectEngine.activeStripPlayback
+    val effectPreviewFrame: StateFlow<EffectPreviewFrame> = softwareEffectEngine.previewFrame
     val timerState: StateFlow<TimerState> = timerController.state
     val updateState: StateFlow<UpdateState> = appUpdater.state
 
@@ -63,7 +65,7 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     private val _totalStripLedCount = MutableStateFlow(preferences.totalStripLedCount)
     val totalStripLedCount: StateFlow<Int> = _totalStripLedCount.asStateFlow()
 
-    private val _stripPixels = MutableStateFlow(preferences.loadStripPixels(12))
+    private val _stripPixels = MutableStateFlow(preferences.loadStripPixels(10))
     val stripPixels: StateFlow<List<Int>> = _stripPixels.asStateFlow()
 
     private var lastStripSmooth: Boolean = true
@@ -197,7 +199,7 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         val updated = _customEffects.value + newEf
         _customEffects.value = updated
         preferences.saveCustomEffects(updated)
-        if (activeCustomEffectId.value == "__preview__" && bleManager.state.value.isConnected) {
+        if (activeCustomEffectId.value == "__preview__") {
             softwareEffectEngine.startCustomEffect(newEf)
         }
     }
@@ -213,11 +215,9 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = count.coerceIn(6, 150)
         preferences.totalStripLedCount = clamped
         _totalStripLedCount.value = clamped
-        val currentSize = _stripPixels.value.size
-        val options = MelkProtocol.computeSegmentOptions(clamped)
-        if (currentSize > clamped || currentSize !in options) {
-            val snapped = options.minByOrNull { abs(it - currentSize) } ?: clamped
-            setStripPixelCount(snapped)
+        // Preserve manually entered piece counts unless they exceed the new total LED count.
+        if (_stripPixels.value.size > clamped) {
+            setStripPixelCount(clamped)
         }
     }
 
@@ -227,7 +227,8 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setStripPixelCount(count: Int) {
-        val clamped = count.coerceIn(3, 150)
+        val maxAllowed = maxOf(150, _totalStripLedCount.value)
+        val clamped = count.coerceIn(1, maxAllowed)
         val current = _stripPixels.value
         val resized = List(clamped) { idx ->
             current.getOrElse(idx) { current.lastOrNull() ?: 0xFF00E5FF.toInt() }
@@ -240,13 +241,20 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun paintStripPixel(index: Int, swatch: BoxSwatch) {
+        paintStripRange(index, 1, swatch)
+    }
+
+    fun paintStripRange(startIndex: Int, brushSize: Int, swatch: BoxSwatch) {
         val list = _stripPixels.value.toMutableList()
-        if (index !in list.indices) return
-        list[index] = swatch.colorInt
+        if (startIndex !in list.indices) return
+        val endExclusive = (startIndex + brushSize.coerceAtLeast(1)).coerceAtMost(list.size)
+        for (i in startIndex until endExclusive) {
+            list[i] = swatch.colorInt
+        }
         _stripPixels.value = list
         preferences.saveStripPixels(list)
         // Do NOT send whole-strip setColor on single pixel tap (MELK-OA10 only accepts 1 global RGB).
-        // If sequence playback is currently running, refresh it live with the edited pixel list.
+        // If sequence playback/preview is currently running, refresh it live with the edited pixel list.
         if (activeStripPlayback.value) {
             softwareEffectEngine.startStripSequence(list, smooth = lastStripSmooth)
         }

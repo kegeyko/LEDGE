@@ -116,6 +116,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     val activeSoftwareEffect by viewModel.activeSoftwareEffect.collectAsStateWithLifecycle()
     val activeCustomEffectId by viewModel.activeCustomEffectId.collectAsStateWithLifecycle()
     val activeStripPlayback by viewModel.activeStripPlayback.collectAsStateWithLifecycle()
+    val effectPreviewFrame by viewModel.effectPreviewFrame.collectAsStateWithLifecycle()
     val activeHardwareKey by viewModel.activeHardwareEffectKey.collectAsStateWithLifecycle()
     val favoriteKeys by viewModel.favoriteEffectKeys.collectAsStateWithLifecycle()
     val autoReconnect by viewModel.autoReconnect.collectAsStateWithLifecycle()
@@ -484,10 +485,11 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         ledCountNote = bleState.ledCountDetectionNote,
                         pixels = stripPixels,
                         isPlayingStrip = activeStripPlayback,
+                        previewFrame = effectPreviewFrame,
                         onSetTotalLedCount = { viewModel.setTotalStripLedCount(it) },
                         onAutoDetectLedCount = { viewModel.autoDetectLedCount() },
                         onSetPixelCount = { viewModel.setStripPixelCount(it) },
-                        onPaintPixel = { idx, sw -> viewModel.paintStripPixel(idx, sw) },
+                        onPaintRange = { idx, brush, sw -> viewModel.paintStripRange(idx, brush, sw) },
                         onFillAll = { viewModel.fillStripPixels(it) },
                         onClearAll = { viewModel.clearStripPixels() },
                         onTogglePlayback = { viewModel.toggleStripPlayback(it) }
@@ -513,6 +515,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         bleState = bleState,
                         activeSoftwareEffect = activeSoftwareEffect,
                         activeCustomEffectId = activeCustomEffectId,
+                        previewFrame = effectPreviewFrame,
                         customEffects = customEffects,
                         activeHardwareEffectKey = activeHardwareKey,
                         favoriteKeys = favoriteKeys,

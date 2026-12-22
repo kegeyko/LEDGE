@@ -82,7 +82,7 @@ class LedgePreferences(context: Context) {
         set(value) = prefs.edit().putLong(KEY_LAST_BACKGROUND_MS, value).apply()
 
     var totalStripLedCount: Int
-        get() = prefs.getInt(KEY_TOTAL_STRIP_LEDS, 60).coerceIn(6, 150)
+        get() = prefs.getInt(KEY_TOTAL_STRIP_LEDS, 100).coerceIn(6, 150)
         set(value) = prefs.edit().putInt(KEY_TOTAL_STRIP_LEDS, value.coerceIn(6, 150)).apply()
 
     var favoriteEffectKeys: Set<String>
@@ -175,7 +175,7 @@ class LedgePreferences(context: Context) {
         prefs.edit().putString(KEY_CUSTOM_EFFECTS, arr.toString()).apply()
     }
 
-    fun loadStripPixels(defaultCount: Int = 16): List<Int> {
+    fun loadStripPixels(defaultCount: Int = 10): List<Int> {
         val raw = prefs.getString(KEY_STRIP_PIXELS, null)
             ?: return List(defaultCount) { 0xFF00E5FF.toInt() }
         return runCatching {

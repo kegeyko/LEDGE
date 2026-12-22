@@ -123,7 +123,7 @@ class BleLedManager(
                     continue
                 }
                 val elapsed = System.currentTimeMillis() - lastWriteTime
-                val minGap = 50L
+                val minGap = 55L
                 if (elapsed < minGap) {
                     delay(minGap - elapsed)
                 }

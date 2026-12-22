@@ -257,17 +257,18 @@ object MelkProtocol {
 
     /**
      * Computes clean segment-count button options from the total LED count:
-     * exact positive divisors in 3..totalLeds, always including totalLeds itself.
+     * exact positive divisors in 2..totalLeds, always including totalLeds itself.
+     * For 100 LEDs this produces [2, 4, 5, 10, 20, 25, 50, 100].
      * Falls back to useful presets when totalLeds is prime / has very few divisors.
      */
     fun computeSegmentOptions(totalLeds: Int): List<Int> {
         val total = totalLeds.coerceIn(6, 150)
-        val exact = (3..total).filter { total % it == 0 }
+        val exact = (2..total).filter { total % it == 0 }
         if (exact.size < 3) {
-            return (listOf(6, 12, 18, total).filter { it <= total }).distinct().sorted()
+            return (listOf(2, 5, 10, total).filter { it <= total }).distinct().sorted()
         }
         if (exact.size <= 8) return exact
-        // Drop 3 first if there are plenty of larger clean divisors
+        // Prefer >= 4 when there are plenty of clean divisors
         val candidates = exact.filter { it >= 4 }.ifEmpty { exact }
         if (candidates.size <= 8) return candidates
         val half = if (total % 2 == 0) total / 2 else null
@@ -282,7 +283,6 @@ object MelkProtocol {
             picked.add(candidates[idx])
             i++
         }
-        // Fill any remaining slots evenly if rounding collided
         for (c in candidates) {
             if (picked.size >= 8) break
             picked.add(c)

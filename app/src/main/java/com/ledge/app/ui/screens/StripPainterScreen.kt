@@ -1,5 +1,6 @@
 package com.ledge.app.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -30,10 +33,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,10 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ledge.app.effects.EffectPreviewFrame
 import com.ledge.app.protocol.BoxSwatch
 import com.ledge.app.protocol.MelkProtocol
 import com.ledge.app.ui.theme.LedgeColors
@@ -57,10 +67,11 @@ fun StripPainterScreen(
     ledCountNote: String?,
     pixels: List<Int>,
     isPlayingStrip: Boolean,
+    previewFrame: EffectPreviewFrame,
     onSetTotalLedCount: (Int) -> Unit,
     onAutoDetectLedCount: () -> Unit,
     onSetPixelCount: (Int) -> Unit,
-    onPaintPixel: (index: Int, swatch: BoxSwatch) -> Unit,
+    onPaintRange: (startIndex: Int, brushSize: Int, swatch: BoxSwatch) -> Unit,
     onFillAll: (BoxSwatch) -> Unit,
     onClearAll: () -> Unit,
     onTogglePlayback: (smooth: Boolean) -> Unit
@@ -68,18 +79,38 @@ fun StripPainterScreen(
     val uiAccent = LedgeColors.DefaultAccent
     var selectedSwatchIndex by remember { mutableIntStateOf(9) } // Camgöbeği
     var smoothPlayback by remember { mutableStateOf(true) }
+    var brushSize by remember { mutableIntStateOf(1) }
+    var manualCountText by remember { mutableStateOf(pixels.size.toString()) }
+
+    LaunchedEffect(pixels.size) {
+        manualCountText = pixels.size.toString()
+    }
+
     val selectedSwatch = MelkProtocol.boxPalette.getOrElse(selectedSwatchIndex) { MelkProtocol.boxPalette.first() }
     val segmentOptions = remember(totalLedCount) { MelkProtocol.computeSegmentOptions(totalLedCount) }
     val cols = when {
+        pixels.size <= 25 -> 5
         pixels.size <= 36 -> 6
         pixels.size <= 64 -> 8
         else -> 10
     }
     val segmentHint = when {
+        pixels.isEmpty() -> ""
         pixels.size == totalLedCount -> "Birebir ($totalLedCount LED)"
-        pixels.isNotEmpty() && totalLedCount % pixels.size == 0 ->
-            "${pixels.size} parça • 1 kutu = ${totalLedCount / pixels.size} LED"
-        else -> "${pixels.size} parça (toplam $totalLedCount LED)"
+        totalLedCount % pixels.size == 0 ->
+            "${pixels.size} parça • 1 parça = ${totalLedCount / pixels.size} LED"
+        else -> {
+            val lo = totalLedCount / pixels.size
+            val hi = (totalLedCount + pixels.size - 1) / pixels.size
+            "${pixels.size} parça • ~$lo–$hi LED/parça"
+        }
+    }
+
+    fun applyManualCount() {
+        val parsed = manualCountText.trim().toIntOrNull() ?: return
+        val clamped = parsed.coerceIn(1, totalLedCount.coerceAtLeast(1))
+        manualCountText = clamped.toString()
+        onSetPixelCount(clamped)
     }
 
     Column(
@@ -208,7 +239,7 @@ fun StripPainterScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(30, 60, 90, 100, 120).forEach { preset ->
+                    listOf(30, 50, 60, 100, 150).forEach { preset ->
                         val active = totalLedCount == preset
                         Box(
                             modifier = Modifier
@@ -290,58 +321,181 @@ fun StripPainterScreen(
                 }
             }
 
-            // Compact live horizontal strip preview bar
+            // Manual Piece Count Input Row (1..totalLedCount)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(LedgeColors.Background)
-                    .border(1.dp, LedgeColors.Border, RoundedCornerShape(99.dp))
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                pixels.forEach { colorInt ->
-                    val isOff = (colorInt and 0x00FFFFFF) == 0
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isOff) LedgeColors.SurfaceElevated else Color(colorInt))
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LedgeColors.SurfaceElevated)
+                        .border(1.dp, LedgeColors.Border, RoundedCornerShape(10.dp))
+                        .clickable { onSetPixelCount((pixels.size - 1).coerceAtLeast(1)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Parça Azalt", tint = LedgeColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+                OutlinedTextField(
+                    value = manualCountText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(3)
+                        manualCountText = digits
+                    },
+                    label = { Text("Manuel parça (1–$totalLedCount)", fontSize = 10.sp) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LedgeColors.SurfaceElevated)
+                        .border(1.dp, LedgeColors.Border, RoundedCornerShape(10.dp))
+                        .clickable { onSetPixelCount((pixels.size + 1).coerceAtMost(totalLedCount)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Parça Artır", tint = LedgeColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+                Button(
+                    onClick = { applyManualCount() },
+                    colors = ButtonDefaults.buttonColors(containerColor = uiAccent, contentColor = Color(0xFF06080F)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Uygula", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
-            // Individual LED Grid
+            // Glowing 100-LED Live Proportional Strip Preview Bar
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$totalLedCount LED Önizleme",
+                        color = LedgeColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (isPlayingStrip && previewFrame.isActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(previewFrame.r, previewFrame.g, previewFrame.b))
+                            )
+                            Text(
+                                text = "Parça #${previewFrame.activeSegmentIndex + 1} • %${previewFrame.brightness}",
+                                color = uiAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(LedgeColors.Background)
+                        .border(1.dp, if (isPlayingStrip) uiAccent.copy(alpha = 0.65f) else LedgeColors.Border, RoundedCornerShape(99.dp))
+                ) {
+                    val beadCount = totalLedCount.coerceAtLeast(1)
+                    val segCount = pixels.size.coerceAtLeast(1)
+                    val padX = 6f
+                    val availW = (size.width - padX * 2f).coerceAtLeast(1f)
+                    val stepW = availW / beadCount
+                    val beadW = (stepW * 0.78f).coerceAtLeast(1.5f)
+                    val beadH = size.height * 0.56f
+                    val topY = (size.height - beadH) / 2f
+                    val activeSeg = if (isPlayingStrip && previewFrame.isActive) previewFrame.activeSegmentIndex else -1
+
+                    for (i in 0 until beadCount) {
+                        val segIdx = (i * segCount) / beadCount
+                        val rawCol = pixels.getOrElse(segIdx) { 0xFF000000.toInt() }
+                        val isOff = (rawCol and 0x00FFFFFF) == 0
+                        val isHighlighted = segIdx == activeSeg
+                        val color = when {
+                            isOff -> Color(0xFF1D2032)
+                            isHighlighted -> Color(rawCol).copy(alpha = 1f)
+                            activeSeg >= 0 -> Color(rawCol).copy(alpha = 0.42f)
+                            else -> Color(rawCol)
+                        }
+                        val x = padX + i * stepW
+                        if (!isOff && isHighlighted) {
+                            drawRoundRect(
+                                color = color.copy(alpha = 0.45f),
+                                topLeft = Offset(x - 1f, 2f),
+                                size = Size(beadW + 2f, size.height - 4f),
+                                cornerRadius = CornerRadius(4f, 4f)
+                            )
+                        }
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(x, topY),
+                            size = Size(beadW, beadH),
+                            cornerRadius = CornerRadius(2f, 2f)
+                        )
+                    }
+                }
+            }
+
+            // Individual LED Grid (10x10 clean layout for 100 LEDs)
+            val gapDp = when {
+                cols >= 10 -> 3.dp
+                cols >= 8 -> 5.dp
+                else -> 8.dp
+            }
+            val cellRadius = when {
+                cols >= 10 -> 6.dp
+                cols >= 8 -> 8.dp
+                else -> 12.dp
+            }
             pixels.chunked(cols).forEachIndexed { rowIdx, rowPixels ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(if (cols >= 8) 5.dp else 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(gapDp)
                 ) {
                     rowPixels.forEachIndexed { colIdx, colorInt ->
                         val ledIndex = rowIdx * cols + colIdx
                         val isOff = (colorInt and 0x00FFFFFF) == 0
                         val ledColor = if (isOff) LedgeColors.SurfaceElevated else Color(colorInt)
+                        val isActiveSeg = isPlayingStrip && previewFrame.isActive && previewFrame.activeSegmentIndex == ledIndex
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(if (cols >= 8) 8.dp else 12.dp))
+                                .clip(RoundedCornerShape(cellRadius))
                                 .background(ledColor)
                                 .border(
-                                    width = if (isOff) 1.dp else 1.5.dp,
-                                    color = if (isOff) LedgeColors.Border else Color.White.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(if (cols >= 8) 8.dp else 12.dp)
+                                    width = if (isActiveSeg) 2.2.dp else if (isOff) 1.dp else 1.2.dp,
+                                    color = when {
+                                        isActiveSeg -> uiAccent
+                                        isOff -> LedgeColors.Border
+                                        else -> Color.White.copy(alpha = 0.55f)
+                                    },
+                                    shape = RoundedCornerShape(cellRadius)
                                 )
-                                .clickable { onPaintPixel(ledIndex, selectedSwatch) },
+                                .clickable { onPaintRange(ledIndex, brushSize, selectedSwatch) },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${ledIndex + 1}",
-                                color = if (isOff) LedgeColors.TextSecondary else Color(0xFF06080F).copy(alpha = 0.78f),
+                                color = if (isOff) LedgeColors.TextSecondary else Color(0xFF06080F).copy(alpha = 0.82f),
                                 fontSize = if (cols >= 10) 8.sp else if (cols >= 8) 9.sp else 11.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -378,6 +532,35 @@ fun StripPainterScreen(
                     color = LedgeColors.TextSecondary,
                     fontSize = 12.sp
                 )
+            }
+
+            // Brush size selector so painting 100 LEDs is fast and effortless
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Fırça:", color = LedgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                listOf(1 to "Tekli (1)", 5 to "5'li", 10 to "10'lu").forEach { (sizeVal, label) ->
+                    val active = brushSize == sizeVal
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (active) uiAccent.copy(alpha = 0.2f) else LedgeColors.SurfaceElevated)
+                            .border(1.dp, if (active) uiAccent else LedgeColors.Border, RoundedCornerShape(9.dp))
+                            .clickable { brushSize = sizeVal }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
             }
 
             MelkProtocol.boxPalette.chunked(5).forEachIndexed { rowIdx, rowSwatches ->
@@ -456,18 +639,28 @@ fun StripPainterScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isConnected) "Canlı LED + Ekran Önizleme" else "Ekran Önizlemesi (LED bağlı değil)",
+                    color = if (isConnected) LedgeColors.Success else LedgeColors.Warning,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             Button(
                 onClick = { onTogglePlayback(smoothPlayback) },
-                enabled = isConnected || isPlayingStrip,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isPlayingStrip) LedgeColors.Danger else uiAccent,
-                    contentColor = if (isPlayingStrip) Color.White else Color(0xFF06080F),
-                    disabledContainerColor = LedgeColors.SurfaceElevated,
-                    disabledContentColor = LedgeColors.TextSecondary
+                    contentColor = if (isPlayingStrip) Color.White else Color(0xFF06080F)
                 )
             ) {
                 Icon(
@@ -477,9 +670,9 @@ fun StripPainterScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = when {
-                        isPlayingStrip -> "Desen Oynatmayı Durdur"
-                        !isConnected -> "Önce LED'e Bağlan"
-                        else -> "Boyadığım Deseni Şeritte Oynat"
+                        isPlayingStrip -> "Önizlemeyi / Oynatmayı Durdur"
+                        isConnected -> "Önizle & Şeritte Oynat"
+                        else -> "Ekran Önizlemesini Başlat"
                     },
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
