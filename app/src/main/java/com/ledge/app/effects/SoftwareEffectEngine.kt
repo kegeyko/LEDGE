@@ -133,13 +133,13 @@ class SoftwareEffectEngine(
                 val frame = when (effect.style) {
                     CustomEffectStyle.FADE -> {
                         val c = blendListEased(phase, palette)
-                        phase += 0.022f * speedFactor
+                        phase += 0.032f * speedFactor
                         Frame(c.first, c.second, c.third, 1f)
                     }
                     CustomEffectStyle.JUMP -> {
                         val idx = phase.toInt().mod(n)
                         val c = palette[idx]
-                        phase += 0.048f * speedFactor
+                        phase += 0.070f * speedFactor
                         Frame(c.first, c.second, c.third, 1f)
                     }
                     CustomEffectStyle.BREATHE -> {
@@ -149,7 +149,7 @@ class SoftwareEffectEngine(
                         val curved = rawWave.pow(2.0f)
                         val rel = if (curved < 0.01f) 0f else curved
                         val c = palette[idx]
-                        phase += 0.020f * speedFactor
+                        phase += 0.029f * speedFactor
                         Frame(c.first, c.second, c.third, rel)
                     }
                     CustomEffectStyle.STROBE -> {
@@ -157,7 +157,7 @@ class SoftwareEffectEngine(
                         val local = phase - phase.toInt()
                         val on = (local in 0.00f..0.16f) || (local in 0.28f..0.44f)
                         val c = palette[idx]
-                        phase += 0.044f * speedFactor
+                        phase += 0.064f * speedFactor
                         Frame(c.first, c.second, c.third, if (on) 1f else 0f)
                     }
                     CustomEffectStyle.HEARTBEAT -> {
@@ -168,25 +168,25 @@ class SoftwareEffectEngine(
                         val pulse = maxOf(p1, p2).coerceIn(0f, 1f).pow(1.6f)
                         val rel = (0.06f + pulse * 0.94f).coerceIn(0f, 1f)
                         val c = palette[idx]
-                        phase += 0.024f * speedFactor
+                        phase += 0.035f * speedFactor
                         Frame(c.first, c.second, c.third, rel)
                     }
                     CustomEffectStyle.WAVE -> {
                         val c = blendListEased(phase * 0.45f, palette)
                         val w = ((sin(phase * Math.PI * 2.0) + 1.0) * 0.5).toFloat()
                         val rel = 0.12f + w.pow(1.8f) * 0.88f
-                        phase += 0.032f * speedFactor
+                        phase += 0.046f * speedFactor
                         Frame(c.first, c.second, c.third, rel)
                     }
                     CustomEffectStyle.SPARKLE -> {
                         val baseColor = blendListEased(phase * 0.22f, palette)
-                        if (sparkleIntensity < 0.20f && Random.nextFloat() < (0.08f + 0.06f * speedFactor)) {
+                        if (sparkleIntensity < 0.20f && Random.nextFloat() < (0.11f + 0.08f * speedFactor)) {
                             sparkleColorIdx = Random.nextInt(n)
                             sparkleIntensity = 1.0f
                         } else {
-                            sparkleIntensity = (sparkleIntensity * 0.72f).coerceAtLeast(0f)
+                            sparkleIntensity = (sparkleIntensity * 0.65f).coerceAtLeast(0f)
                         }
-                        phase += 0.025f * speedFactor
+                        phase += 0.036f * speedFactor
                         if (sparkleIntensity > 0.24f) {
                             val sc = palette[sparkleColorIdx % n]
                             Frame(sc.first, sc.second, sc.third, sparkleIntensity.coerceIn(0.24f, 1f))
@@ -198,12 +198,12 @@ class SoftwareEffectEngine(
                         val c = blendListEased(phase * 0.30f, palette)
                         val fl = Random.nextFloat().pow(1.5f)
                         val rel = (0.30f + fl * 0.70f).coerceIn(0.25f, 1f)
-                        phase += 0.028f * speedFactor
+                        phase += 0.041f * speedFactor
                         Frame(c.first, c.second, c.third, rel)
                     }
                     CustomEffectStyle.PING_PONG -> {
                         val c = blendListEased(phase, pingPongPalette)
-                        phase += 0.026f * speedFactor
+                        phase += 0.038f * speedFactor
                         Frame(c.first, c.second, c.third, 1f)
                     }
                 }
@@ -240,7 +240,7 @@ class SoftwareEffectEngine(
                 }
 
                 tick++
-                delay(65L)
+                delay(95L)
             }
         }
     }
@@ -273,11 +273,11 @@ class SoftwareEffectEngine(
                 val activeIdx = phase.toInt().mod(n)
                 val c = if (smooth) {
                     val col = blendListEased(phase, palette)
-                    phase += 0.028f * speedFactor
+                    phase += 0.041f * speedFactor
                     col
                 } else {
                     val col = palette[activeIdx]
-                    phase += 0.060f * speedFactor
+                    phase += 0.087f * speedFactor
                     col
                 }
                 val isBlack = c.first < 4 && c.second < 4 && c.third < 4
@@ -307,7 +307,7 @@ class SoftwareEffectEngine(
                 } else {
                     ticksSinceSend++
                 }
-                delay(65L)
+                delay(95L)
             }
         }
     }

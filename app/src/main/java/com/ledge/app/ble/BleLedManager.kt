@@ -65,7 +65,9 @@ data class BleState(
     val lastCommandHex: String? = null,
     val txCount: Long = 0L,
     val detectedLedCount: Int? = null,
-    val ledCountDetectionNote: String? = null
+    val ledCountDetectionNote: String? = null,
+    val isAnimationFrozen: Boolean = false,
+    val activeSymphonyModeId: Int? = null
 ) {
     val isConnected: Boolean get() = connectionStatus == ConnectionStatus.CONNECTED
 }
@@ -123,7 +125,7 @@ class BleLedManager(
                     continue
                 }
                 val elapsed = System.currentTimeMillis() - lastWriteTime
-                val minGap = 55L
+                val minGap = 75L
                 if (elapsed < minGap) {
                     delay(minGap - elapsed)
                 }
@@ -539,7 +541,10 @@ class BleLedManager(
     }
 
     fun setPower(on: Boolean) {
-        _state.update { it.copy(isPowerOn = on) }
+        _state.update {
+            if (!on) it.copy(isPowerOn = false, isAnimationFrozen = false, activeSymphonyModeId = null)
+            else it.copy(isPowerOn = true)
+        }
         enqueuePriority(if (on) MelkProtocol.powerOn() else MelkProtocol.powerOff())
     }
 
@@ -559,7 +564,9 @@ class BleLedManager(
                 currentR = rr,
                 currentG = gg,
                 currentB = bb,
-                isPowerOn = true
+                isPowerOn = true,
+                isAnimationFrozen = false,
+                activeSymphonyModeId = null
             )
         }
         val packet = MelkProtocol.setRgb(rr, gg, bb, order)
@@ -604,13 +611,33 @@ class BleLedManager(
     }
 
     fun setHardwareEffect(modeId: Int, subType: Int = 0x03) {
-        _state.update { it.copy(isPowerOn = true) }
+        _state.update {
+            it.copy(isPowerOn = true, isAnimationFrozen = false, activeSymphonyModeId = null)
+        }
         enqueuePriority(MelkProtocol.setEffect(modeId, subType))
+    }
+
+    fun setSymphonyMode(modeId: Int) {
+        val m = modeId.coerceIn(0, 212)
+        _state.update {
+            it.copy(isPowerOn = true, isAnimationFrozen = false, activeSymphonyModeId = m)
+        }
+        enqueuePriority(MelkProtocol.setSymphonyMode(m))
+    }
+
+    fun toggleFreezeAnimation() {
+        val freeze = !_state.value.isAnimationFrozen
+        _state.update { it.copy(isAnimationFrozen = freeze) }
+        if (freeze) {
+            enqueuePriority(MelkProtocol.freezeAnimation())
+        } else {
+            enqueuePriority(MelkProtocol.setSpeed(_state.value.speed))
+        }
     }
 
     fun setSpeed(percent: Int) {
         val p = percent.coerceIn(0, 100)
-        _state.update { it.copy(speed = p) }
+        _state.update { it.copy(speed = p, isAnimationFrozen = false) }
         enqueuePriority(MelkProtocol.setSpeed(p))
     }
 

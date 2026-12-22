@@ -294,6 +294,18 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         bleManager.setHardwareEffect(modeId, subType)
     }
 
+    fun triggerSymphonyMode(modeId: Int) {
+        val m = modeId.coerceIn(0, 212)
+        stopMusicSync()
+        softwareEffectEngine.stop()
+        _activeHardwareEffectKey.value = "7:$m"
+        bleManager.setSymphonyMode(m)
+    }
+
+    fun toggleFreezeAnimation() {
+        bleManager.toggleFreezeAnimation()
+    }
+
     fun toggleFavoriteEffect(effect: HardwareEffect) {
         val current = _favoriteEffectKeys.value.toMutableSet()
         if (!current.add(effect.key)) {

@@ -25,15 +25,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -53,11 +57,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ledge.app.effects.EffectPreviewFrame
 import com.ledge.app.protocol.BoxSwatch
 import com.ledge.app.protocol.MelkProtocol
+import com.ledge.app.protocol.SymphonyCategory
 import com.ledge.app.ui.theme.LedgeColors
 
 @Composable
@@ -68,6 +74,12 @@ fun StripPainterScreen(
     pixels: List<Int>,
     isPlayingStrip: Boolean,
     previewFrame: EffectPreviewFrame,
+    activeSymphonyModeId: Int?,
+    isAnimationFrozen: Boolean,
+    speed: Int,
+    onTriggerSymphonyMode: (Int) -> Unit,
+    onToggleFreeze: () -> Unit,
+    onSpeedChanged: (Int) -> Unit,
     onSetTotalLedCount: (Int) -> Unit,
     onAutoDetectLedCount: () -> Unit,
     onSetPixelCount: (Int) -> Unit,
@@ -81,6 +93,17 @@ fun StripPainterScreen(
     var smoothPlayback by remember { mutableStateOf(true) }
     var brushSize by remember { mutableIntStateOf(1) }
     var manualCountText by remember { mutableStateOf(pixels.size.toString()) }
+    var selectedCategory by remember { mutableStateOf(SymphonyCategory.RUNBACK) }
+    var currentSymphonyMode by remember { mutableIntStateOf(activeSymphonyModeId ?: 138) }
+
+    LaunchedEffect(activeSymphonyModeId) {
+        if (activeSymphonyModeId != null) {
+            currentSymphonyMode = activeSymphonyModeId
+            SymphonyCategory.entries.firstOrNull { activeSymphonyModeId in it.modeIds }?.let {
+                selectedCategory = it
+            }
+        }
+    }
 
     LaunchedEffect(pixels.size) {
         manualCountText = pixels.size.toString()
@@ -120,6 +143,255 @@ fun StripPainterScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Real Hardware Multi-Color Studio (213 Addressable Modes + 0x80 Freeze/Scroll)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(LedgeColors.Surface)
+                .border(
+                    1.dp,
+                    if (isAnimationFrozen) LedgeColors.Warning.copy(alpha = 0.7f)
+                    else if (activeSymphonyModeId != null) uiAccent.copy(alpha = 0.6f)
+                    else LedgeColors.Border,
+                    RoundedCornerShape(20.dp)
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Çok Renkli Sabit & Kayan Modlar",
+                        color = LedgeColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "MELK-OA10'un 213 gerçek adresli modu • Beğendiğin karede dondur",
+                        color = LedgeColors.TextSecondary,
+                        fontSize = 10.5.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(
+                            if (isAnimationFrozen) LedgeColors.Warning.copy(alpha = 0.2f)
+                            else uiAccent.copy(alpha = 0.14f)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (isAnimationFrozen) "DONDU" else "213 mod",
+                        color = if (isAnimationFrozen) LedgeColors.Warning else uiAccent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // 8 Category Chips (2 rows x 4)
+            SymphonyCategory.entries.chunked(4).forEach { rowCats ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rowCats.forEach { cat ->
+                        val active = selectedCategory == cat
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) uiAccent.copy(alpha = 0.2f) else LedgeColors.SurfaceElevated)
+                                .border(1.dp, if (active) uiAccent else LedgeColors.Border, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selectedCategory = cat
+                                    val first = cat.modeIds.first()
+                                    currentSymphonyMode = first
+                                    if (isConnected) onTriggerSymphonyMode(first)
+                                }
+                                .padding(vertical = 7.dp, horizontal = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = cat.label,
+                                color = if (active) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Mode Stepper (within selected category)
+            val catModes = selectedCategory.modeIds
+            val catIdx = catModes.indexOf(currentSymphonyMode).coerceAtLeast(0)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LedgeColors.SurfaceElevated)
+                    .border(1.dp, LedgeColors.Border, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LedgeColors.Surface)
+                        .border(1.dp, LedgeColors.Border, RoundedCornerShape(10.dp))
+                        .clickable {
+                            val prev = catModes[(catIdx - 1 + catModes.size) % catModes.size]
+                            currentSymphonyMode = prev
+                            if (isConnected) onTriggerSymphonyMode(prev)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Önceki", tint = LedgeColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = isConnected) { onTriggerSymphonyMode(currentSymphonyMode) },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = MelkProtocol.describeSymphonyMode(currentSymphonyMode),
+                        color = LedgeColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Mod #${currentSymphonyMode + 1} / 213 • ${selectedCategory.label} (${catIdx + 1}/${catModes.size})",
+                        color = uiAccent,
+                        fontSize = 10.5.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LedgeColors.Surface)
+                        .border(1.dp, LedgeColors.Border, RoundedCornerShape(10.dp))
+                        .clickable {
+                            val next = catModes[(catIdx + 1) % catModes.size]
+                            currentSymphonyMode = next
+                            if (isConnected) onTriggerSymphonyMode(next)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Sonraki", tint = LedgeColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Curated Quick Presets (2 rows x 4)
+            MelkProtocol.symphonyQuickPresets.chunked(4).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rowPresets.forEach { preset ->
+                        val active = activeSymphonyModeId == preset.modeId
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) uiAccent.copy(alpha = 0.2f) else LedgeColors.SurfaceElevated)
+                                .border(1.dp, if (active) uiAccent else LedgeColors.Border, RoundedCornerShape(9.dp))
+                                .clickable {
+                                    currentSymphonyMode = preset.modeId
+                                    SymphonyCategory.entries.firstOrNull { preset.modeId in it.modeIds }?.let {
+                                        selectedCategory = it
+                                    }
+                                    if (isConnected) onTriggerSymphonyMode(preset.modeId)
+                                }
+                                .padding(vertical = 6.dp, horizontal = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = preset.label,
+                                color = if (active) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                                fontSize = 9.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Prominent Freeze / Resume Button (experimental 0x80 hold)
+            Button(
+                onClick = onToggleFreeze,
+                enabled = isConnected,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isAnimationFrozen) LedgeColors.Warning else uiAccent,
+                    contentColor = Color(0xFF06080F),
+                    disabledContainerColor = LedgeColors.SurfaceElevated,
+                    disabledContentColor = LedgeColors.TextSecondary
+                )
+            ) {
+                Icon(
+                    imageVector = if (isAnimationFrozen) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isAnimationFrozen) "Kaydırmaya Devam Et" else "Bu Karede Dondur (Sabit Çok Renkli)",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+
+            // Speed slider to catch exact multi-color frame
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Speed, contentDescription = null, tint = uiAccent, modifier = Modifier.size(16.dp))
+                Text("Kayma Hızı", color = LedgeColors.TextSecondary, fontSize = 11.sp)
+                Slider(
+                    value = speed.toFloat(),
+                    onValueChange = { onSpeedChanged(it.toInt()) },
+                    valueRange = 1f..100f,
+                    enabled = isConnected,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = uiAccent,
+                        inactiveTrackColor = LedgeColors.SurfaceElevated
+                    )
+                )
+                Text("%$speed", color = LedgeColors.TextSecondary, fontSize = 11.sp)
+            }
+
+            Text(
+                text = "İpucu: Önce hızı %10–25'e düşür, beğendiğin çok renkli kare gelince 'Bu Karede Dondur'a bas (0x80 komutu). Tekrar 'Kaydırmaya Devam Et' ile şeridi kaydırabilirsin.",
+                color = LedgeColors.TextSecondary,
+                fontSize = 10.sp,
+                lineHeight = 14.sp
+            )
+        }
+
         // Total LED Count + Dynamic Divisors + Pixel Grid
         Column(
             modifier = Modifier

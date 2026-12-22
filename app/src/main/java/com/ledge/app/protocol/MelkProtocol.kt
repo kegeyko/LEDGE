@@ -51,6 +51,23 @@ data class BoxSwatch(
 }
 
 /**
+ * Official 8 categories of the 213 built-in addressable multi-color modes on MELK-OA10
+ * (verified from Lotus Lamp X / E1Achieve.java: `7E 07 03 [00..D4] FF FF FF 00 EF`).
+ */
+enum class SymphonyCategory(val label: String, val modeIds: List<Int>) {
+    BASIC("Temel", listOf(0, 1, 2) + (77..88).toList() + (181..212).toList()),
+    TRANS("Geçiş", (3..22).toList()),
+    TAIL("Kuyruklu", (23..38).toList()),
+    WATER("Akan Su", (39..56).toList()),
+    CURTAIN("Perde", (57..76).toList()),
+    RUN("İleri Akış", (89..141 step 2).toList() + (167..179 step 2).toList()),
+    RUNBACK("Geri Akış", (90..142 step 2).toList() + (168..180 step 2).toList()),
+    FLOW("Nefes Akış", (143..166).toList())
+}
+
+data class SymphonyPreset(val modeId: Int, val label: String)
+
+/**
  * Verified BLE protocol for MELK-OA10 / Magic Lantern / ELK-BLEDOM controllers.
  * Live-verified on MELK-OA10   34 (BE:69:D4:0C:20:0D):
  *   Service: 0000fff0-0000-1000-8000-00805f9b34fb
@@ -117,6 +134,47 @@ object MelkProtocol {
         (subType and 0xFF).toByte(),
         0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()
     )
+
+    /**
+     * Official MELK-OA10 213-mode addressable multi-color animation command (0..212 / 0x00..0xD4).
+     * Packet: `7E 07 03 [mode] FF FF FF 00 EF`
+     */
+    fun setSymphonyMode(modeId: Int): ByteArray = byteArrayOf(
+        0x7E, 0x07, 0x03,
+        modeId.coerceIn(0, 212).toByte(),
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()
+    )
+
+    /**
+     * Experimental frame freeze / hold command using speed byte 0x80.
+     * Freezes multi-color addressable animations on the current frame; send setSpeed(0..100) to resume.
+     */
+    fun freezeAnimation(): ByteArray = byteArrayOf(
+        0x7E, 0x04, 0x02, 0x80.toByte(),
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()
+    )
+
+    val symphonyQuickPresets: List<SymphonyPreset> = listOf(
+        SymphonyPreset(0, "Otomatik Döngü"),
+        SymphonyPreset(1, "7 Renk Sihirli"),
+        SymphonyPreset(25, "Kuyruklu Yıldız"),
+        SymphonyPreset(42, "Akan Su"),
+        SymphonyPreset(60, "Perde Açılış"),
+        SymphonyPreset(89, "İleri 7 Renk"),
+        SymphonyPreset(138, "Geri 7 Renk"),
+        SymphonyPreset(143, "Renk Akışı")
+    )
+
+    fun describeSymphonyMode(modeId: Int): String {
+        val m = modeId.coerceIn(0, 212)
+        symphonyQuickPresets.firstOrNull { it.modeId == m }?.let { return it.label }
+        val cat = SymphonyCategory.entries.firstOrNull { m in it.modeIds }
+        if (cat != null) {
+            val pos = cat.modeIds.indexOf(m) + 1
+            return "${cat.label} #$pos"
+        }
+        return "Çok Renkli Mod #${m + 1}"
+    }
 
     fun setExternalMic(enabled: Boolean): ByteArray = byteArrayOf(
         0x7E, 0x04, 0x07, (if (enabled) 1 else 0).toByte(),
