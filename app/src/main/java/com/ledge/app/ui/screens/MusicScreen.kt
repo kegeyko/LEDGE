@@ -313,7 +313,7 @@ fun MusicScreen(
 
         // Music Modes
         Text(
-            text = "Tepki Modu",
+            text = "Tepki Modu (${MusicMode.entries.size})",
             color = LedgeColors.TextPrimary,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold
@@ -354,12 +354,15 @@ fun MusicScreen(
                         )
                     }
                 }
+                if (rowModes.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
 
         // Palette selector
         Text(
-            text = "Renk Paleti",
+            text = "Müzik Renk Paletleri (${MusicSyncEngine.palettes.size})",
             color = LedgeColors.TextPrimary,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold
@@ -392,7 +395,7 @@ fun MusicScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(72.dp)
+                            .width(78.dp)
                             .height(10.dp)
                             .clip(RoundedCornerShape(99.dp))
                             .background(
@@ -407,6 +410,11 @@ fun MusicScreen(
                         color = if (selected) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                    Text(
+                        text = palette.genre,
+                        color = LedgeColors.TextSecondary.copy(alpha = 0.78f),
+                        fontSize = 10.sp
                     )
                 }
             }

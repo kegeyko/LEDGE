@@ -10,12 +10,15 @@ import com.ledge.app.audio.AudioSource
 import com.ledge.app.audio.MusicMode
 import com.ledge.app.audio.MusicUiState
 import com.ledge.app.ble.BleState
+import com.ledge.app.data.CustomEffect
+import com.ledge.app.data.CustomEffectStyle
 import com.ledge.app.data.LedScene
 import com.ledge.app.data.LedgePreferences
 import com.ledge.app.effects.SoftwareEffect
 import com.ledge.app.effects.TimerState
 import com.ledge.app.media.NowPlayingInfo
 import com.ledge.app.media.NowPlayingState
+import com.ledge.app.protocol.BoxSwatch
 import com.ledge.app.protocol.HardwareEffect
 import com.ledge.app.protocol.MelkProtocol
 import com.ledge.app.protocol.RgbOrder
@@ -38,6 +41,8 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     val musicState: StateFlow<MusicUiState> = musicEngine.state
     val nowPlaying: StateFlow<NowPlayingInfo> = NowPlayingState.state
     val activeSoftwareEffect: StateFlow<SoftwareEffect?> = softwareEffectEngine.activeEffect
+    val activeCustomEffectId: StateFlow<String?> = softwareEffectEngine.activeCustomEffectId
+    val activeStripPlayback: StateFlow<Boolean> = softwareEffectEngine.activeStripPlayback
     val timerState: StateFlow<TimerState> = timerController.state
     val updateState: StateFlow<UpdateState> = appUpdater.state
 
@@ -45,6 +50,12 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         LedgePreferences.builtInScenes + preferences.loadCustomScenes()
     )
     val scenes: StateFlow<List<LedScene>> = _scenes.asStateFlow()
+
+    private val _customEffects = MutableStateFlow(preferences.loadCustomEffects())
+    val customEffects: StateFlow<List<CustomEffect>> = _customEffects.asStateFlow()
+
+    private val _stripPixels = MutableStateFlow(preferences.loadStripPixels(16))
+    val stripPixels: StateFlow<List<Int>> = _stripPixels.asStateFlow()
 
     private val _favoriteEffectKeys = MutableStateFlow(preferences.favoriteEffectKeys)
     val favoriteEffectKeys: StateFlow<Set<String>> = _favoriteEffectKeys.asStateFlow()
@@ -136,6 +147,93 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopSoftwareEffect() {
         softwareEffectEngine.stop()
+    }
+
+    fun startCustomEffect(effect: CustomEffect) {
+        stopMusicSync()
+        _activeHardwareEffectKey.value = null
+        softwareEffectEngine.startCustomEffect(effect)
+    }
+
+    fun previewCustomEffect(colors: List<Int>, style: CustomEffectStyle) {
+        stopMusicSync()
+        _activeHardwareEffectKey.value = null
+        softwareEffectEngine.startCustomEffect(
+            CustomEffect(id = "__preview__", name = "Önizleme", colors = colors, style = style)
+        )
+    }
+
+    fun saveCustomEffect(name: String, colors: List<Int>, style: CustomEffectStyle) {
+        if (colors.size < 2) return
+        val newEf = CustomEffect(
+            id = "ce_${UUID.randomUUID()}",
+            name = name.trim().ifEmpty { "Özel Efekt" },
+            colors = colors,
+            style = style
+        )
+        val updated = _customEffects.value + newEf
+        _customEffects.value = updated
+        preferences.saveCustomEffects(updated)
+    }
+
+    fun deleteCustomEffect(id: String) {
+        if (activeCustomEffectId.value == id) softwareEffectEngine.stop()
+        val updated = _customEffects.value.filterNot { it.id == id }
+        _customEffects.value = updated
+        preferences.saveCustomEffects(updated)
+    }
+
+    fun setStripPixelCount(count: Int) {
+        val clamped = count.coerceIn(4, 60)
+        val current = _stripPixels.value
+        val resized = List(clamped) { idx ->
+            current.getOrElse(idx) { current.lastOrNull() ?: 0xFF00E5FF.toInt() }
+        }
+        _stripPixels.value = resized
+        preferences.saveStripPixels(resized)
+    }
+
+    fun paintStripPixel(index: Int, swatch: BoxSwatch) {
+        val list = _stripPixels.value.toMutableList()
+        if (index !in list.indices) return
+        list[index] = swatch.colorInt
+        _stripPixels.value = list
+        preferences.saveStripPixels(list)
+        if (!activeStripPlayback.value && bleManager.state.value.isConnected) {
+            if (swatch.isOff) {
+                bleManager.setColorAndBrightnessFast(0, 0, 0, 0)
+            } else {
+                bleManager.setColor(swatch.r, swatch.g, swatch.b, fast = true)
+            }
+        }
+    }
+
+    fun fillStripPixels(swatch: BoxSwatch) {
+        val list = List(_stripPixels.value.size) { swatch.colorInt }
+        _stripPixels.value = list
+        preferences.saveStripPixels(list)
+        if (bleManager.state.value.isConnected) {
+            stopAllDynamicModes()
+            if (swatch.isOff) bleManager.setPower(false)
+            else bleManager.setColor(swatch.r, swatch.g, swatch.b, fast = false)
+        }
+    }
+
+    fun clearStripPixels() {
+        val list = List(_stripPixels.value.size) { 0xFF000000.toInt() }
+        _stripPixels.value = list
+        preferences.saveStripPixels(list)
+        softwareEffectEngine.stop()
+    }
+
+    fun toggleStripPlayback(smooth: Boolean) {
+        if (activeStripPlayback.value) {
+            softwareEffectEngine.stop()
+        } else {
+            stopMusicSync()
+            _activeHardwareEffectKey.value = null
+            softwareEffectEngine.startStripSequence(_stripPixels.value, smooth = smooth)
+        }
     }
 
     fun triggerHardwareEffect(modeId: Int, subType: Int) {

@@ -2,6 +2,8 @@ package com.ledge.app.effects
 
 import android.graphics.Color as AndroidColor
 import com.ledge.app.ble.BleLedManager
+import com.ledge.app.data.CustomEffect
+import com.ledge.app.data.CustomEffectStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +75,89 @@ class SoftwareEffectEngine(
 
     private val _activeEffect = MutableStateFlow<SoftwareEffect?>(null)
     val activeEffect: StateFlow<SoftwareEffect?> = _activeEffect.asStateFlow()
+
+    private val _activeCustomEffectId = MutableStateFlow<String?>(null)
+    val activeCustomEffectId: StateFlow<String?> = _activeCustomEffectId.asStateFlow()
+
+    private val _activeStripPlayback = MutableStateFlow(false)
+    val activeStripPlayback: StateFlow<Boolean> = _activeStripPlayback.asStateFlow()
+
+    fun startCustomEffect(effect: CustomEffect) {
+        if (effect.colors.isEmpty()) return
+        stop()
+        _activeCustomEffectId.value = effect.id
+        bleManager.setPower(true)
+        bleManager.setBrightness(100, fast = false)
+
+        val palette = effect.colors.map { c ->
+            Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
+        }
+
+        job = scope.launch {
+            var tick = 0
+            while (isActive) {
+                val speedFactor = 0.4f + (bleManager.state.value.speed / 100f) * 1.8f
+                val maxBright = bleManager.state.value.brightness.coerceIn(10, 100)
+                val frame = when (effect.style) {
+                    CustomEffectStyle.FADE -> {
+                        val c = blendList(tick * 0.015f * speedFactor, palette)
+                        Frame(c.first, c.second, c.third, 0.96f)
+                    }
+                    CustomEffectStyle.JUMP -> {
+                        val div = (14f / speedFactor).toInt().coerceAtLeast(2)
+                        val c = palette[(tick / div) % palette.size]
+                        Frame(c.first, c.second, c.third, 1f)
+                    }
+                    CustomEffectStyle.BREATHE -> {
+                        val cycleLen = (36f / speedFactor).toInt().coerceAtLeast(8)
+                        val idx = (tick / cycleLen) % palette.size
+                        val local = (tick % cycleLen).toFloat() / cycleLen.toFloat()
+                        val wave = ((sin((local * Math.PI * 2.0) - Math.PI / 2.0) + 1.0) * 0.5).toFloat()
+                        val c = palette[idx]
+                        Frame(c.first, c.second, c.third, 0.08f + wave * 0.92f)
+                    }
+                }
+                val targetBrightness = (maxBright * frame.relBright).toInt().coerceIn(2, 100)
+                if (bleManager.state.value.isConnected) {
+                    bleManager.setColorAndBrightnessFast(frame.r, frame.g, frame.b, targetBrightness)
+                }
+                tick++
+                delay(55L)
+            }
+        }
+    }
+
+    fun startStripSequence(pixels: List<Int>, smooth: Boolean = true) {
+        if (pixels.isEmpty()) return
+        stop()
+        _activeStripPlayback.value = true
+        bleManager.setPower(true)
+        bleManager.setBrightness(100, fast = false)
+
+        val palette = pixels.map { c ->
+            Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
+        }
+
+        job = scope.launch {
+            var tick = 0
+            while (isActive) {
+                val speedFactor = 0.35f + (bleManager.state.value.speed / 100f) * 1.85f
+                val maxBright = bleManager.state.value.brightness.coerceIn(10, 100)
+                val c = if (smooth) {
+                    blendList(tick * 0.012f * speedFactor, palette)
+                } else {
+                    val div = (10f / speedFactor).toInt().coerceAtLeast(2)
+                    palette[(tick / div) % palette.size]
+                }
+                val isBlack = c.first < 4 && c.second < 4 && c.third < 4
+                if (bleManager.state.value.isConnected) {
+                    bleManager.setColorAndBrightnessFast(c.first, c.second, c.third, if (isBlack) 0 else maxBright)
+                }
+                tick++
+                delay(55L)
+            }
+        }
+    }
 
     fun start(effect: SoftwareEffect) {
         stop()
@@ -305,6 +390,8 @@ class SoftwareEffectEngine(
         job?.cancel()
         job = null
         _activeEffect.value = null
+        _activeCustomEffectId.value = null
+        _activeStripPlayback.value = false
     }
 
     private fun gradualFrame(r: Int, g: Int, b: Int, tick: Int, speedFactor: Float): Frame {

@@ -16,15 +16,19 @@ enum class AudioSource(val label: String) {
 }
 
 enum class MusicMode(val label: String, val subtitle: String) {
-    BEAT_PULSE("Bas Vuruşu", "Her kick vuruşunda parlaklık darbesi"),
-    SPECTRUM_BLEND("Spektrum", "Bas / Vokal / Tiz frekanslarını renge eşler"),
+    BEAT_PULSE("Bas Vuruşu", "Her kick vuruşunda güçlü parlaklık darbesi"),
+    SPECTRUM_BLEND("Spektrum", "Bas / Vokal / Tiz frekanslarını renge harmanlar"),
     BEAT_CYCLE("Ritim Geçişi", "Her güçlü vuruşta sonraki renge geçer"),
-    AMBIENT_FLOW("Enerji Nefesi", "Göz yormayan yumuşak müzik atmosferi")
+    AMBIENT_FLOW("Enerji Nefesi", "Lo-Fi & slow için göz yormayan yumuşak akış"),
+    STROBE_DROP("Drop / Flaş", "Techno, Phonk ve EDM drop anlarında keskin flaş"),
+    VOCAL_GLOW("Vokal Odaklı", "Melodi ve vokal orta frekanslarını öne çıkarır"),
+    COLOR_BOUNCE("Bas / Tiz Kontrast", "Basta sıcak ton, tizde soğuk tona zıplar")
 }
 
 data class MusicPalette(
     val id: String,
     val name: String,
+    val genre: String,
     val colors: List<Triple<Int, Int, Int>>,
     val isAlbumArt: Boolean = false
 )
@@ -134,7 +138,6 @@ class MusicSyncEngine(
             )
         }
         if (active) {
-            // Ensure full controller brightness; we pre-scale RGB per frame for silky single-packet speed
             bleManager.setPower(true)
             bleManager.setBrightness(100, fast = false)
         }
@@ -180,7 +183,10 @@ class MusicSyncEngine(
 
         if (frame.isBeat) {
             beatPulse = 1f
-            if (current.mode == MusicMode.BEAT_CYCLE || current.mode == MusicMode.BEAT_PULSE) {
+            if (current.mode == MusicMode.BEAT_CYCLE ||
+                current.mode == MusicMode.BEAT_PULSE ||
+                current.mode == MusicMode.STROBE_DROP
+            ) {
                 paletteIndex = (paletteIndex + 1) % colors.size
             }
         } else {
@@ -236,11 +242,47 @@ class MusicSyncEngine(
                 val bright = minB + (100f - minB) * (0.25f + frame.energy * 0.75f).coerceIn(0f, 1f)
                 Quad(r, g, b, bright)
             }
+
+            MusicMode.STROBE_DROP -> {
+                val col = colors[paletteIndex % colors.size]
+                val hit = if (frame.isBeat || beatPulse > 0.65f) 1f else (frame.bass * 0.35f)
+                val flashWhite = if (beatPulse > 0.85f && frame.energy > 0.65f) 0.55f else 0f
+                val r = col.first * (1f - flashWhite) + 255f * flashWhite
+                val g = col.second * (1f - flashWhite) + 255f * flashWhite
+                val b = col.third * (1f - flashWhite) + 255f * flashWhite
+                val bright = minB + (100f - minB) * hit.coerceIn(0f, 1f)
+                Quad(r, g, b, bright)
+            }
+
+            MusicMode.VOCAL_GLOW -> {
+                val vocalRatio = (frame.mid / (frame.bass + frame.mid + 0.1f)).coerceIn(0f, 1f)
+                val r = c0.first + (c1.first - c0.first) * vocalRatio
+                val g = c0.second + (c1.second - c0.second) * vocalRatio
+                val b = c0.third + (c1.third - c0.third) * vocalRatio
+                val drive = (frame.mid * 0.85f + frame.energy * 0.3f).coerceIn(0f, 1f)
+                val bright = minB + (100f - minB) * drive
+                Quad(r, g, b, bright)
+            }
+
+            MusicMode.COLOR_BOUNCE -> {
+                val col = when {
+                    frame.bass >= frame.treble && frame.bass >= frame.mid -> c0
+                    frame.treble >= frame.mid -> c2
+                    else -> c1
+                }
+                val drive = (maxOf(frame.bass, frame.mid, frame.treble) * 0.75f + beatPulse * 0.4f).coerceIn(0f, 1f)
+                val bright = minB + (100f - minB) * drive
+                Quad(col.first.toFloat(), col.second.toFloat(), col.third.toFloat(), bright)
+            }
         }
 
-        val alpha = (1f - current.smoothing).coerceIn(0.12f, 0.96f)
-        // Snappier attack when beat hits
-        val brightAlpha = if (targetBright > smoothBright) (alpha * 1.4f).coerceAtMost(0.98f) else alpha
+        val effectiveSmooth = if (current.mode == MusicMode.STROBE_DROP) {
+            (current.smoothing * 0.35f).coerceIn(0.05f, 0.45f)
+        } else {
+            current.smoothing
+        }
+        val alpha = (1f - effectiveSmooth).coerceIn(0.12f, 0.96f)
+        val brightAlpha = if (targetBright > smoothBright) (alpha * 1.45f).coerceAtMost(0.98f) else alpha
         smoothR += (targetR - smoothR) * alpha
         smoothG += (targetG - smoothG) * alpha
         smoothB += (targetB - smoothB) * alpha
@@ -278,35 +320,89 @@ class MusicSyncEngine(
 
         val palettes: List<MusicPalette> = listOf(
             MusicPalette(
+                id = ALBUM_ART_PALETTE_ID,
+                name = "Albüm Kapağı",
+                genre = "Otomatik",
+                colors = listOf(Triple(0, 229, 255), Triple(139, 92, 246), Triple(255, 46, 151)),
+                isAlbumArt = true
+            ),
+            MusicPalette(
                 id = "cyberpunk",
                 name = "Siberpunk",
+                genre = "Synthwave",
                 colors = listOf(Triple(255, 0, 128), Triple(139, 92, 246), Triple(0, 240, 255))
+            ),
+            MusicPalette(
+                id = "techno_rave",
+                name = "Techno / Rave",
+                genre = "EDM",
+                colors = listOf(Triple(0, 110, 255), Triple(0, 255, 115), Triple(240, 250, 255))
+            ),
+            MusicPalette(
+                id = "hiphop_trap",
+                name = "Hip-Hop / Trap",
+                genre = "Rap & Bas",
+                colors = listOf(Triple(145, 0, 255), Triple(255, 196, 0), Triple(255, 24, 48))
+            ),
+            MusicPalette(
+                id = "phonk_drift",
+                name = "Phonk / Drift",
+                genre = "Gece & Bas",
+                colors = listOf(Triple(115, 0, 255), Triple(255, 0, 60), Triple(255, 0, 195))
+            ),
+            MusicPalette(
+                id = "lofi_chill",
+                name = "Lo-Fi / Chill",
+                genre = "Rahatlatıcı",
+                colors = listOf(Triple(255, 148, 112), Triple(168, 128, 255), Triple(72, 219, 200))
+            ),
+            MusicPalette(
+                id = "rock_metal",
+                name = "Rock / Metal",
+                genre = "Sert",
+                colors = listOf(Triple(255, 16, 24), Triple(255, 102, 0), Triple(210, 232, 255))
+            ),
+            MusicPalette(
+                id = "pop_dance",
+                name = "Pop / Dance",
+                genre = "Enerjik",
+                colors = listOf(Triple(255, 42, 168), Triple(0, 229, 255), Triple(255, 230, 32))
+            ),
+            MusicPalette(
+                id = "jazz_soul",
+                name = "Jazz / Soul",
+                genre = "Sıcak",
+                colors = listOf(Triple(255, 122, 20), Triple(176, 24, 72), Triple(255, 204, 88))
+            ),
+            MusicPalette(
+                id = "slow_acoustic",
+                name = "Slow / Akustik",
+                genre = "Yumuşak",
+                colors = listOf(Triple(255, 138, 60), Triple(255, 92, 142), Triple(46, 98, 224))
             ),
             MusicPalette(
                 id = "sunset",
                 name = "Gün Batımı",
+                genre = "Atmosfer",
                 colors = listOf(Triple(255, 46, 0), Triple(255, 136, 0), Triple(208, 0, 150))
             ),
             MusicPalette(
                 id = "ocean",
                 name = "Okyanus",
+                genre = "Ambient",
                 colors = listOf(Triple(0, 102, 255), Triple(0, 229, 255), Triple(0, 255, 163))
             ),
             MusicPalette(
                 id = "fire",
                 name = "Ateş",
+                genre = "Yüksek Enerji",
                 colors = listOf(Triple(255, 20, 0), Triple(255, 95, 0), Triple(255, 195, 0))
             ),
             MusicPalette(
-                id = "neon",
-                name = "Neon",
+                id = "neon_club",
+                name = "Neon Club",
+                genre = "Parti",
                 colors = listOf(Triple(0, 255, 102), Triple(255, 230, 0), Triple(255, 0, 212))
-            ),
-            MusicPalette(
-                id = ALBUM_ART_PALETTE_ID,
-                name = "Albüm Kapağı",
-                colors = listOf(Triple(0, 229, 255), Triple(139, 92, 246), Triple(255, 46, 151)),
-                isAlbumArt = true
             )
         )
     }

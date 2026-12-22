@@ -19,6 +19,19 @@ data class LedScene(
         get() = (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
 }
 
+enum class CustomEffectStyle(val label: String) {
+    FADE("Yumuşak Geçiş"),
+    JUMP("Atla"),
+    BREATHE("Nefes")
+}
+
+data class CustomEffect(
+    val id: String,
+    val name: String,
+    val colors: List<Int>,
+    val style: CustomEffectStyle
+)
+
 class LedgePreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("ledge_prefs", Context.MODE_PRIVATE)
@@ -102,6 +115,69 @@ class LedgePreferences(context: Context) {
         prefs.edit().putString(KEY_CUSTOM_SCENES, arr.toString()).apply()
     }
 
+    fun loadCustomEffects(): List<CustomEffect> {
+        val raw = prefs.getString(KEY_CUSTOM_EFFECTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val colsArr = obj.getJSONArray("colors")
+                    val cols = buildList {
+                        for (j in 0 until colsArr.length()) add(colsArr.getInt(j))
+                    }
+                    val styleName = obj.optString("style", CustomEffectStyle.FADE.name)
+                    val style = CustomEffectStyle.entries.firstOrNull { it.name == styleName }
+                        ?: CustomEffectStyle.FADE
+                    if (cols.isNotEmpty()) {
+                        add(
+                            CustomEffect(
+                                id = obj.getString("id"),
+                                name = obj.getString("name"),
+                                colors = cols,
+                                style = style
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomEffects(effects: List<CustomEffect>) {
+        val arr = JSONArray()
+        for (ef in effects) {
+            val cols = JSONArray()
+            ef.colors.forEach { cols.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("id", ef.id)
+                    put("name", ef.name)
+                    put("colors", cols)
+                    put("style", ef.style.name)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CUSTOM_EFFECTS, arr.toString()).apply()
+    }
+
+    fun loadStripPixels(defaultCount: Int = 16): List<Int> {
+        val raw = prefs.getString(KEY_STRIP_PIXELS, null)
+            ?: return List(defaultCount) { 0xFF00E5FF.toInt() }
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) add(arr.getInt(i))
+            }.ifEmpty { List(defaultCount) { 0xFF00E5FF.toInt() } }
+        }.getOrDefault(List(defaultCount) { 0xFF00E5FF.toInt() })
+    }
+
+    fun saveStripPixels(pixels: List<Int>) {
+        val arr = JSONArray()
+        pixels.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_STRIP_PIXELS, arr.toString()).apply()
+    }
+
     companion object {
         private const val KEY_LAST_ADDRESS = "last_device_address"
         private const val KEY_LAST_NAME = "last_device_name"
@@ -113,6 +189,8 @@ class LedgePreferences(context: Context) {
         private const val KEY_CUSTOM_SCENES = "custom_scenes"
         private const val KEY_FAVORITE_EFFECTS = "favorite_effects"
         private const val KEY_GITHUB_TOKEN = "github_token"
+        private const val KEY_CUSTOM_EFFECTS = "custom_effects"
+        private const val KEY_STRIP_PIXELS = "strip_pixels"
 
         val builtInScenes: List<LedScene> = listOf(
             LedScene("builtin_gaming", "Oyun", 139, 92, 246, 95),

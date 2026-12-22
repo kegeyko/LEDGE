@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Settings
@@ -67,17 +68,20 @@ import com.ledge.app.audio.AudioSource
 import com.ledge.app.ble.ConnectionStatus
 import com.ledge.app.ui.LedgeViewModel
 import com.ledge.app.ui.components.EgeSignatureMark
+import com.ledge.app.ui.components.SignatureShowcaseOverlay
 import com.ledge.app.ui.screens.ColorScreen
 import com.ledge.app.ui.screens.DeviceScannerSheet
 import com.ledge.app.ui.screens.EffectsScreen
 import com.ledge.app.ui.screens.MusicScreen
 import com.ledge.app.ui.screens.SettingsScreen
+import com.ledge.app.ui.screens.StripPainterScreen
 import com.ledge.app.ui.theme.LedgeColors
 import com.ledge.app.ui.theme.LedgeTheme
 import com.ledge.app.updater.UpdateState
 
 private enum class LedgeTab(val label: String, val icon: ImageVector) {
     COLOR("Renk", Icons.Rounded.ColorLens),
+    STRIP("Şerit", Icons.Rounded.GridView),
     MUSIC("Müzik", Icons.Rounded.MusicNote),
     EFFECTS("Efekt", Icons.Rounded.AutoAwesome),
     SETTINGS("Ayar", Icons.Rounded.Settings)
@@ -102,7 +106,11 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     val musicState by viewModel.musicState.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
     val scenes by viewModel.scenes.collectAsStateWithLifecycle()
+    val customEffects by viewModel.customEffects.collectAsStateWithLifecycle()
+    val stripPixels by viewModel.stripPixels.collectAsStateWithLifecycle()
     val activeSoftwareEffect by viewModel.activeSoftwareEffect.collectAsStateWithLifecycle()
+    val activeCustomEffectId by viewModel.activeCustomEffectId.collectAsStateWithLifecycle()
+    val activeStripPlayback by viewModel.activeStripPlayback.collectAsStateWithLifecycle()
     val activeHardwareKey by viewModel.activeHardwareEffectKey.collectAsStateWithLifecycle()
     val favoriteKeys by viewModel.favoriteEffectKeys.collectAsStateWithLifecycle()
     val autoReconnect by viewModel.autoReconnect.collectAsStateWithLifecycle()
@@ -111,6 +119,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
+    var showSignatureOverlay by remember { mutableStateOf(false) }
 
     val accentColor = LedgeColors.DefaultAccent
 
@@ -216,7 +225,8 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     }
 
     LedgeTheme(accentColor = accentColor) {
-        Scaffold(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             containerColor = LedgeColors.Background,
             topBar = {
                 Column(
@@ -243,7 +253,10 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 1.6.sp
                                 )
-                                EgeSignatureMark(accentColor = accentColor)
+                                EgeSignatureMark(
+                                    accentColor = accentColor,
+                                    onClick = { showSignatureOverlay = true }
+                                )
                             }
                             Row(
                                 modifier = Modifier
@@ -435,6 +448,17 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                         onDeleteScene = { viewModel.deleteCustomScene(it) }
                     )
 
+                    LedgeTab.STRIP -> StripPainterScreen(
+                        isConnected = bleState.isConnected,
+                        pixels = stripPixels,
+                        isPlayingStrip = activeStripPlayback,
+                        onSetPixelCount = { viewModel.setStripPixelCount(it) },
+                        onPaintPixel = { idx, sw -> viewModel.paintStripPixel(idx, sw) },
+                        onFillAll = { viewModel.fillStripPixels(it) },
+                        onClearAll = { viewModel.clearStripPixels() },
+                        onTogglePlayback = { viewModel.toggleStripPlayback(it) }
+                    )
+
                     LedgeTab.MUSIC -> MusicScreen(
                         isConnected = bleState.isConnected,
                         txCount = bleState.txCount,
@@ -454,10 +478,16 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                     LedgeTab.EFFECTS -> EffectsScreen(
                         bleState = bleState,
                         activeSoftwareEffect = activeSoftwareEffect,
+                        activeCustomEffectId = activeCustomEffectId,
+                        customEffects = customEffects,
                         activeHardwareEffectKey = activeHardwareKey,
                         favoriteKeys = favoriteKeys,
                         onStartSoftwareEffect = { viewModel.startSoftwareEffect(it) },
                         onStopSoftwareEffect = { viewModel.stopSoftwareEffect() },
+                        onStartCustomEffect = { viewModel.startCustomEffect(it) },
+                        onPreviewCustomEffect = { cols, st -> viewModel.previewCustomEffect(cols, st) },
+                        onSaveCustomEffect = { name, cols, st -> viewModel.saveCustomEffect(name, cols, st) },
+                        onDeleteCustomEffect = { viewModel.deleteCustomEffect(it) },
                         onTriggerHardwareEffect = { m, s -> viewModel.triggerHardwareEffect(m, s) },
                         onToggleFavorite = { viewModel.toggleFavoriteEffect(it) },
                         onSpeedChanged = { viewModel.setSpeed(it) }
@@ -498,6 +528,12 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
                     viewModel.connectDevice(dev.address, dev.name)
                     showScanner = false
                 }
+            )
+        }
+
+            SignatureShowcaseOverlay(
+                visible = showSignatureOverlay,
+                onDismiss = { showSignatureOverlay = false }
             )
         }
     }

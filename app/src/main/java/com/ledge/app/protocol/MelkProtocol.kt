@@ -38,6 +38,18 @@ data class HardwareEffect(
     val hexLabel: String get() = "0x%02X".format(modeId)
 }
 
+data class BoxSwatch(
+    val name: String,
+    val r: Int,
+    val g: Int,
+    val b: Int,
+    val isOff: Boolean = false
+) {
+    val colorInt: Int
+        get() = if (isOff) 0xFF000000.toInt()
+        else (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+}
+
 /**
  * Verified BLE protocol for MELK-OA10 / Magic Lantern / ELK-BLEDOM controllers.
  * Live-verified on MELK-OA10   34 (BE:69:D4:0C:20:0D):
@@ -185,6 +197,63 @@ object MelkProtocol {
         HardwareEffect(0x10, 0x06, "Dalga Efekti", "Adresli"),
         HardwareEffect(0x15, 0x06, "Renk Sıçrama", "Adresli")
     )
+
+    val boxPalette: List<BoxSwatch> = listOf(
+        BoxSwatch("Kırmızı", 255, 24, 38),
+        BoxSwatch("Mercan", 255, 86, 72),
+        BoxSwatch("Turuncu", 255, 128, 0),
+        BoxSwatch("Altın", 255, 190, 20),
+        BoxSwatch("Sarı", 255, 238, 0),
+        BoxSwatch("Limon", 168, 255, 0),
+        BoxSwatch("Yeşil", 0, 230, 80),
+        BoxSwatch("Zümrüt", 0, 196, 130),
+        BoxSwatch("Turkuaz", 0, 224, 200),
+        BoxSwatch("Camgöbeği", 0, 229, 255),
+        BoxSwatch("Gökyüzü", 32, 160, 255),
+        BoxSwatch("Mavi", 28, 82, 255),
+        BoxSwatch("Lacivert", 68, 42, 245),
+        BoxSwatch("Mor", 148, 52, 255),
+        BoxSwatch("Eflatun", 204, 42, 255),
+        BoxSwatch("Pembe", 255, 32, 148),
+        BoxSwatch("Sıcak Beyaz", 255, 210, 150),
+        BoxSwatch("Soğuk Beyaz", 210, 235, 255),
+        BoxSwatch("Tam Beyaz", 255, 255, 255),
+        BoxSwatch("Kapalı", 0, 0, 0, isOff = true)
+    )
+
+    /**
+     * Returns a human-readable Turkish description for any MELK-OA10 mode byte (0x00..0xFF)
+     * so the Effect Explorer shows friendly names instead of raw hex codes.
+     */
+    fun describeMode(modeId: Int, subType: Int): String {
+        val m = modeId and 0xFF
+        hardwareEffects.firstOrNull { it.modeId == m && it.subType == subType }?.let {
+            return it.name
+        }
+        return if (subType == 0x06) {
+            when (m) {
+                0x00 -> "Otomatik Senfoni Döngüsü"
+                in 0x01..0x1F -> "Gökkuşağı Akış #${m}"
+                in 0x20..0x3F -> "Kuyruklu Yıldız & Takip #${m - 0x1F}"
+                in 0x40..0x5F -> "Dalga & Perde Geçişi #${m - 0x3F}"
+                in 0x60..0x7F -> "İki Renkli Sıçrama #${m - 0x5F}"
+                in 0x80..0x9F -> "Meteor & Kıvılcım #${m - 0x7F}"
+                in 0xA0..0xBF -> "Ters Akış & Çarpışma #${m - 0x9F}"
+                in 0xC0..0xDF -> "Parti & Strobe Senfoni #${m - 0xBF}"
+                else -> "Özel Adresli Desen #${m - 0xDF}"
+            }
+        } else {
+            when (m) {
+                in 0x00..0x2F -> "Sabit / Yumuşak Tema #${m + 1}"
+                in 0x30..0x5F -> "Kademeli Renk Akışı #${m - 0x2F}"
+                in 0x60..0x7F -> "Ritim & Nefes Varyasyonu #${m - 0x5F}"
+                in 0x80..0x9F -> "Klasik Dinamik Efekt #${m - 0x7F}"
+                in 0xA0..0xBF -> "Karma Renk Geçişi #${m - 0x9F}"
+                in 0xC0..0xDF -> "Hızlı Flaş & Parti #${m - 0xBF}"
+                else -> "Genişletilmiş Mod #${m - 0xDF}"
+            }
+        }
+    }
 
     fun toHexString(bytes: ByteArray): String =
         bytes.joinToString(" ") { "%02X".format(it) }
