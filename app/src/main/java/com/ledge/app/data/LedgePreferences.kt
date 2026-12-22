@@ -19,10 +19,16 @@ data class LedScene(
         get() = (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
 }
 
-enum class CustomEffectStyle(val label: String) {
-    FADE("Yumuşak Geçiş"),
-    JUMP("Atla"),
-    BREATHE("Nefes")
+enum class CustomEffectStyle(val label: String, val description: String) {
+    FADE("Yumuşak Geçiş", "Renkler arasında pürüzsüz akış"),
+    JUMP("Atla", "Her renge keskin ve net geçiş"),
+    BREATHE("Nefes", "Derin sönüp parlayan solunum"),
+    STROBE("Flaş", "Keskin ve ritmik flaş patlamaları"),
+    HEARTBEAT("Nabız", "Çift vuruşlu kalp atışı ritmi"),
+    WAVE("Dalga", "Renk akışıyla dalgalanan parlaklık"),
+    SPARKLE("Parıltı", "Yumuşak zemin üzerinde ani parıltılar"),
+    FLICKER("Titreme", "Seçili renklerle mum / alev titremesi"),
+    PING_PONG("İleri-Geri", "Sırayla ileri gidip geri döner")
 }
 
 data class CustomEffect(
@@ -74,6 +80,10 @@ class LedgePreferences(context: Context) {
     var lastBackgroundTimeMs: Long
         get() = prefs.getLong(KEY_LAST_BACKGROUND_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_BACKGROUND_MS, value).apply()
+
+    var totalStripLedCount: Int
+        get() = prefs.getInt(KEY_TOTAL_STRIP_LEDS, 60).coerceIn(6, 150)
+        set(value) = prefs.edit().putInt(KEY_TOTAL_STRIP_LEDS, value.coerceIn(6, 150)).apply()
 
     var favoriteEffectKeys: Set<String>
         get() = prefs.getStringSet(KEY_FAVORITE_EFFECTS, emptySet())?.toSet() ?: emptySet()
@@ -195,6 +205,7 @@ class LedgePreferences(context: Context) {
         private const val KEY_GITHUB_TOKEN = "github_token"
         private const val KEY_CUSTOM_EFFECTS = "custom_effects"
         private const val KEY_STRIP_PIXELS = "strip_pixels"
+        private const val KEY_TOTAL_STRIP_LEDS = "total_strip_led_count"
         private const val KEY_LAST_BACKGROUND_MS = "last_background_ms"
 
         val builtInScenes: List<LedScene> = listOf(

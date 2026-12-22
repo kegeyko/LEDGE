@@ -111,6 +111,7 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
     val scenes by viewModel.scenes.collectAsStateWithLifecycle()
     val customEffects by viewModel.customEffects.collectAsStateWithLifecycle()
+    val totalStripLedCount by viewModel.totalStripLedCount.collectAsStateWithLifecycle()
     val stripPixels by viewModel.stripPixels.collectAsStateWithLifecycle()
     val activeSoftwareEffect by viewModel.activeSoftwareEffect.collectAsStateWithLifecycle()
     val activeCustomEffectId by viewModel.activeCustomEffectId.collectAsStateWithLifecycle()
@@ -479,8 +480,12 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
 
                     LedgeTab.STRIP -> StripPainterScreen(
                         isConnected = bleState.isConnected,
+                        totalLedCount = totalStripLedCount,
+                        ledCountNote = bleState.ledCountDetectionNote,
                         pixels = stripPixels,
                         isPlayingStrip = activeStripPlayback,
+                        onSetTotalLedCount = { viewModel.setTotalStripLedCount(it) },
+                        onAutoDetectLedCount = { viewModel.autoDetectLedCount() },
                         onSetPixelCount = { viewModel.setStripPixelCount(it) },
                         onPaintPixel = { idx, sw -> viewModel.paintStripPixel(idx, sw) },
                         onFillAll = { viewModel.fillStripPixels(it) },

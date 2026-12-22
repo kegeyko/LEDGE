@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
@@ -87,40 +89,133 @@ class SoftwareEffectEngine(
         stop()
         _activeCustomEffectId.value = effect.id
         bleManager.setPower(true)
-        bleManager.setBrightness(100, fast = false)
+        bleManager.ensureFullHardwareBrightness()
 
         val palette = effect.colors.map { c ->
             Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
         }
+        val pingPongPalette = if (palette.size <= 2) {
+            palette
+        } else {
+            palette + palette.subList(1, palette.size - 1).reversed()
+        }
 
         job = scope.launch {
+            var phase = 0f
             var tick = 0
+            var sparkleIntensity = 0f
+            var sparkleColorIdx = 0
+            var lastSentR = -1
+            var lastSentG = -1
+            var lastSentB = -1
+            var lastSentBright = -1
+            var ticksSinceSend = 0
+
             while (isActive) {
-                val speedFactor = 0.4f + (bleManager.state.value.speed / 100f) * 1.8f
+                val speedFactor = 0.35f + (bleManager.state.value.speed / 100f) * 1.9f
                 val maxBright = bleManager.state.value.brightness.coerceIn(10, 100)
+                val n = palette.size
+
                 val frame = when (effect.style) {
                     CustomEffectStyle.FADE -> {
-                        val c = blendList(tick * 0.015f * speedFactor, palette)
-                        Frame(c.first, c.second, c.third, 0.96f)
+                        val c = blendListEased(phase, palette)
+                        phase += 0.022f * speedFactor
+                        Frame(c.first, c.second, c.third, 1f)
                     }
                     CustomEffectStyle.JUMP -> {
-                        val div = (14f / speedFactor).toInt().coerceAtLeast(2)
-                        val c = palette[(tick / div) % palette.size]
+                        val idx = phase.toInt().mod(n)
+                        val c = palette[idx]
+                        phase += 0.048f * speedFactor
                         Frame(c.first, c.second, c.third, 1f)
                     }
                     CustomEffectStyle.BREATHE -> {
-                        val cycleLen = (36f / speedFactor).toInt().coerceAtLeast(8)
-                        val idx = (tick / cycleLen) % palette.size
-                        val local = (tick % cycleLen).toFloat() / cycleLen.toFloat()
-                        val wave = ((sin((local * Math.PI * 2.0) - Math.PI / 2.0) + 1.0) * 0.5).toFloat()
+                        val idx = phase.toInt().mod(n)
+                        val local = phase - phase.toInt()
+                        val rawWave = ((1.0 - cos(local * Math.PI * 2.0)) * 0.5).toFloat()
+                        val curved = rawWave.pow(2.0f)
+                        val rel = if (curved < 0.01f) 0f else curved
                         val c = palette[idx]
-                        Frame(c.first, c.second, c.third, 0.08f + wave * 0.92f)
+                        phase += 0.020f * speedFactor
+                        Frame(c.first, c.second, c.third, rel)
+                    }
+                    CustomEffectStyle.STROBE -> {
+                        val idx = phase.toInt().mod(n)
+                        val local = phase - phase.toInt()
+                        val on = (local in 0.00f..0.16f) || (local in 0.28f..0.44f)
+                        val c = palette[idx]
+                        phase += 0.044f * speedFactor
+                        Frame(c.first, c.second, c.third, if (on) 1f else 0f)
+                    }
+                    CustomEffectStyle.HEARTBEAT -> {
+                        val idx = phase.toInt().mod(n)
+                        val local = phase - phase.toInt()
+                        val p1 = exp(-((local - 0.18) / 0.065).pow(2.0)).toFloat()
+                        val p2 = 0.85f * exp(-((local - 0.42) / 0.075).pow(2.0)).toFloat()
+                        val pulse = maxOf(p1, p2).coerceIn(0f, 1f).pow(1.6f)
+                        val rel = (0.06f + pulse * 0.94f).coerceIn(0f, 1f)
+                        val c = palette[idx]
+                        phase += 0.024f * speedFactor
+                        Frame(c.first, c.second, c.third, rel)
+                    }
+                    CustomEffectStyle.WAVE -> {
+                        val c = blendListEased(phase * 0.45f, palette)
+                        val w = ((sin(phase * Math.PI * 2.0) + 1.0) * 0.5).toFloat()
+                        val rel = 0.12f + w.pow(1.8f) * 0.88f
+                        phase += 0.032f * speedFactor
+                        Frame(c.first, c.second, c.third, rel)
+                    }
+                    CustomEffectStyle.SPARKLE -> {
+                        val baseColor = blendListEased(phase * 0.22f, palette)
+                        if (sparkleIntensity < 0.20f && Random.nextFloat() < (0.08f + 0.06f * speedFactor)) {
+                            sparkleColorIdx = Random.nextInt(n)
+                            sparkleIntensity = 1.0f
+                        } else {
+                            sparkleIntensity = (sparkleIntensity * 0.72f).coerceAtLeast(0f)
+                        }
+                        phase += 0.025f * speedFactor
+                        if (sparkleIntensity > 0.24f) {
+                            val sc = palette[sparkleColorIdx % n]
+                            Frame(sc.first, sc.second, sc.third, sparkleIntensity.coerceIn(0.24f, 1f))
+                        } else {
+                            Frame(baseColor.first, baseColor.second, baseColor.third, 0.18f)
+                        }
+                    }
+                    CustomEffectStyle.FLICKER -> {
+                        val c = blendListEased(phase * 0.30f, palette)
+                        val fl = Random.nextFloat().pow(1.5f)
+                        val rel = (0.30f + fl * 0.70f).coerceIn(0.25f, 1f)
+                        phase += 0.028f * speedFactor
+                        Frame(c.first, c.second, c.third, rel)
+                    }
+                    CustomEffectStyle.PING_PONG -> {
+                        val c = blendListEased(phase, pingPongPalette)
+                        phase += 0.026f * speedFactor
+                        Frame(c.first, c.second, c.third, 1f)
                     }
                 }
-                val targetBrightness = (maxBright * frame.relBright).toInt().coerceIn(2, 100)
-                if (bleManager.state.value.isConnected) {
-                    bleManager.setColorAndBrightnessFast(frame.r, frame.g, frame.b, targetBrightness)
+
+                val targetBrightness = if (frame.relBright <= 0.005f) {
+                    0
+                } else {
+                    (maxBright * frame.relBright).toInt().coerceIn(1, 100)
                 }
+
+                val changed = frame.r != lastSentR ||
+                    frame.g != lastSentG ||
+                    frame.b != lastSentB ||
+                    targetBrightness != lastSentBright
+
+                if (bleManager.state.value.isConnected && (changed || ticksSinceSend >= 15)) {
+                    bleManager.setColorAndBrightnessFast(frame.r, frame.g, frame.b, targetBrightness)
+                    lastSentR = frame.r
+                    lastSentG = frame.g
+                    lastSentB = frame.b
+                    lastSentBright = targetBrightness
+                    ticksSinceSend = 0
+                } else {
+                    ticksSinceSend++
+                }
+
                 tick++
                 delay(55L)
             }
@@ -132,28 +227,50 @@ class SoftwareEffectEngine(
         stop()
         _activeStripPlayback.value = true
         bleManager.setPower(true)
-        bleManager.setBrightness(100, fast = false)
+        bleManager.ensureFullHardwareBrightness()
 
         val palette = pixels.map { c ->
             Triple(AndroidColor.red(c), AndroidColor.green(c), AndroidColor.blue(c))
         }
 
         job = scope.launch {
-            var tick = 0
+            var phase = 0f
+            var lastSentR = -1
+            var lastSentG = -1
+            var lastSentB = -1
+            var lastSentBright = -1
+            var ticksSinceSend = 0
+            val n = palette.size
+
             while (isActive) {
                 val speedFactor = 0.35f + (bleManager.state.value.speed / 100f) * 1.85f
                 val maxBright = bleManager.state.value.brightness.coerceIn(10, 100)
                 val c = if (smooth) {
-                    blendList(tick * 0.012f * speedFactor, palette)
+                    val col = blendListEased(phase, palette)
+                    phase += 0.025f * speedFactor
+                    col
                 } else {
-                    val div = (10f / speedFactor).toInt().coerceAtLeast(2)
-                    palette[(tick / div) % palette.size]
+                    val col = palette[phase.toInt().mod(n)]
+                    phase += 0.055f * speedFactor
+                    col
                 }
                 val isBlack = c.first < 4 && c.second < 4 && c.third < 4
-                if (bleManager.state.value.isConnected) {
-                    bleManager.setColorAndBrightnessFast(c.first, c.second, c.third, if (isBlack) 0 else maxBright)
+                val targetBright = if (isBlack) 0 else maxBright
+                val changed = c.first != lastSentR ||
+                    c.second != lastSentG ||
+                    c.third != lastSentB ||
+                    targetBright != lastSentBright
+
+                if (bleManager.state.value.isConnected && (changed || ticksSinceSend >= 15)) {
+                    bleManager.setColorAndBrightnessFast(c.first, c.second, c.third, targetBright)
+                    lastSentR = c.first
+                    lastSentG = c.second
+                    lastSentB = c.third
+                    lastSentBright = targetBright
+                    ticksSinceSend = 0
+                } else {
+                    ticksSinceSend++
                 }
-                tick++
                 delay(55L)
             }
         }
@@ -163,7 +280,7 @@ class SoftwareEffectEngine(
         stop()
         _activeEffect.value = effect
         bleManager.setPower(true)
-        bleManager.setBrightness(100, fast = false)
+        bleManager.ensureFullHardwareBrightness()
 
         job = scope.launch {
             var tick = 0
@@ -408,6 +525,27 @@ class SoftwareEffectEngine(
         val idx = scaled.toInt() % n
         val next = (idx + 1) % n
         val f = scaled - scaled.toInt()
+        val a = colors[idx]
+        val b = colors[next]
+        return Triple(
+            (a.first + (b.first - a.first) * f).toInt().coerceIn(0, 255),
+            (a.second + (b.second - a.second) * f).toInt().coerceIn(0, 255),
+            (a.third + (b.third - a.third) * f).toInt().coerceIn(0, 255)
+        )
+    }
+
+    /**
+     * Per-color cosine-eased crossfade where `phase = 1.0` equals one full color slot,
+     * so 2-color and 6-color palettes feel equally natural and smooth.
+     */
+    private fun blendListEased(phase: Float, colors: List<Triple<Int, Int, Int>>): Triple<Int, Int, Int> {
+        val n = colors.size
+        if (n == 0) return Triple(0, 229, 255)
+        if (n == 1) return colors[0]
+        val idx = phase.toInt().mod(n)
+        val next = (idx + 1) % n
+        val rawF = (phase - phase.toInt()).coerceIn(0f, 1f)
+        val f = ((1.0 - cos(rawF * Math.PI)) * 0.5).toFloat()
         val a = colors[idx]
         val b = colors[next]
         return Triple(

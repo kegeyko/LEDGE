@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,12 +104,13 @@ fun EffectsScreen(
     var probeSubType by remember { mutableIntStateOf(0x03) }
     var zenggeFilter by remember { mutableIntStateOf(0) }
 
-    // Custom effect designer state (kept super simple: name + 2..6 colors + style)
+    // Custom effect designer state (simple: name + 2..6 colors + 9 transition styles)
     var designName by remember { mutableStateOf("") }
     var designStyle by remember { mutableStateOf(CustomEffectStyle.FADE) }
     val designColors = remember {
         mutableStateListOf(0xFF00E5FF.toInt(), 0xFF8B5CF6.toInt(), 0xFFFF2094.toInt())
     }
+    val isPreviewing = activeCustomEffectId == "__preview__"
 
     val smartEffects = remember {
         SoftwareEffect.entries.filter { it.group == EffectGroup.SMART }
@@ -281,7 +283,12 @@ fun EffectsScreen(
                                 .background(Color(colInt))
                                 .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (designColors.size > 2) designColors.removeAt(idx)
+                                    if (designColors.size > 2) {
+                                        designColors.removeAt(idx)
+                                        if (isPreviewing && enabled) {
+                                            onPreviewCustomEffect(designColors.toList(), designStyle)
+                                        }
+                                    }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -313,6 +320,9 @@ fun EffectsScreen(
                                     .clickable {
                                         if (designColors.size < 6) {
                                             designColors.add(sw.colorInt)
+                                            if (isPreviewing && enabled) {
+                                                onPreviewCustomEffect(designColors.toList(), designStyle)
+                                            }
                                         }
                                     }
                             )
@@ -323,44 +333,79 @@ fun EffectsScreen(
                     }
                 }
 
-                // Style chips
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CustomEffectStyle.entries.forEach { st ->
-                        val selected = designStyle == st
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) accent.copy(alpha = 0.18f) else LedgeColors.SurfaceElevated)
-                                .border(1.dp, if (selected) accent else LedgeColors.Border, RoundedCornerShape(12.dp))
-                                .clickable { designStyle = st }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                // Style grid (3x3 — 9 distinct transition modes)
+                Text(
+                    text = "Geçiş / Efekt Tarzı",
+                    color = LedgeColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CustomEffectStyle.entries.chunked(3).forEach { rowStyles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = st.label,
-                                color = if (selected) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1
-                            )
+                            rowStyles.forEach { st ->
+                                val selected = designStyle == st
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (selected) accent.copy(alpha = 0.2f) else LedgeColors.SurfaceElevated)
+                                        .border(1.dp, if (selected) accent else LedgeColors.Border, RoundedCornerShape(11.dp))
+                                        .clickable {
+                                            designStyle = st
+                                            if (isPreviewing && enabled && designColors.size >= 2) {
+                                                onPreviewCustomEffect(designColors.toList(), st)
+                                            }
+                                        }
+                                        .padding(vertical = 9.dp, horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = st.label,
+                                        color = if (selected) LedgeColors.TextPrimary else LedgeColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            repeat(3 - rowStyles.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
+                Text(
+                    text = "${designStyle.label}: ${designStyle.description}",
+                    color = accent,
+                    fontSize = 11.sp
+                )
 
-                // Preview + Save
+                // Preview / Stop + Save
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { onPreviewCustomEffect(designColors.toList(), designStyle) },
-                        enabled = enabled && designColors.size >= 2,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = LedgeColors.TextPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Önizle", color = LedgeColors.TextPrimary, fontSize = 13.sp)
+                    if (isPreviewing) {
+                        Button(
+                            onClick = onStopSoftwareEffect,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = LedgeColors.Danger, contentColor = Color.White)
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Durdur", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onPreviewCustomEffect(designColors.toList(), designStyle) },
+                            enabled = enabled && designColors.size >= 2,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = LedgeColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Önizle", color = LedgeColors.TextPrimary, fontSize = 13.sp)
+                        }
                     }
                     Button(
                         onClick = {

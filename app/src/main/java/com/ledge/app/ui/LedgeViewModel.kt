@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.ledge.app.LedgeApplication
 import com.ledge.app.audio.AudioCaptureService
 import com.ledge.app.audio.AudioSource
@@ -26,7 +27,12 @@ import com.ledge.app.updater.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.abs
 
 class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LedgeApplication
@@ -54,8 +60,13 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     private val _customEffects = MutableStateFlow(preferences.loadCustomEffects())
     val customEffects: StateFlow<List<CustomEffect>> = _customEffects.asStateFlow()
 
-    private val _stripPixels = MutableStateFlow(preferences.loadStripPixels(16))
+    private val _totalStripLedCount = MutableStateFlow(preferences.totalStripLedCount)
+    val totalStripLedCount: StateFlow<Int> = _totalStripLedCount.asStateFlow()
+
+    private val _stripPixels = MutableStateFlow(preferences.loadStripPixels(12))
     val stripPixels: StateFlow<List<Int>> = _stripPixels.asStateFlow()
+
+    private var lastStripSmooth: Boolean = true
 
     private val _favoriteEffectKeys = MutableStateFlow(preferences.favoriteEffectKeys)
     val favoriteEffectKeys: StateFlow<Set<String>> = _favoriteEffectKeys.asStateFlow()
@@ -65,6 +76,18 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _autoReconnect = MutableStateFlow(preferences.autoReconnect)
     val autoReconnect: StateFlow<Boolean> = _autoReconnect.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            bleManager.state
+                .map { it.detectedLedCount }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .collect { detected ->
+                    setTotalStripLedCount(detected)
+                }
+        }
+    }
 
     fun tryAutoConnect() {
         bleManager.autoConnectLastDevice()
@@ -174,6 +197,9 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         val updated = _customEffects.value + newEf
         _customEffects.value = updated
         preferences.saveCustomEffects(updated)
+        if (activeCustomEffectId.value == "__preview__" && bleManager.state.value.isConnected) {
+            softwareEffectEngine.startCustomEffect(newEf)
+        }
     }
 
     fun deleteCustomEffect(id: String) {
@@ -183,14 +209,34 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         preferences.saveCustomEffects(updated)
     }
 
+    fun setTotalStripLedCount(count: Int) {
+        val clamped = count.coerceIn(6, 150)
+        preferences.totalStripLedCount = clamped
+        _totalStripLedCount.value = clamped
+        val currentSize = _stripPixels.value.size
+        val options = MelkProtocol.computeSegmentOptions(clamped)
+        if (currentSize > clamped || currentSize !in options) {
+            val snapped = options.minByOrNull { abs(it - currentSize) } ?: clamped
+            setStripPixelCount(snapped)
+        }
+    }
+
+    fun autoDetectLedCount() {
+        bleManager.probeTotalLedCount()
+        bleManager.state.value.detectedLedCount?.let { setTotalStripLedCount(it) }
+    }
+
     fun setStripPixelCount(count: Int) {
-        val clamped = count.coerceIn(4, 60)
+        val clamped = count.coerceIn(3, 150)
         val current = _stripPixels.value
         val resized = List(clamped) { idx ->
             current.getOrElse(idx) { current.lastOrNull() ?: 0xFF00E5FF.toInt() }
         }
         _stripPixels.value = resized
         preferences.saveStripPixels(resized)
+        if (activeStripPlayback.value) {
+            softwareEffectEngine.startStripSequence(resized, smooth = lastStripSmooth)
+        }
     }
 
     fun paintStripPixel(index: Int, swatch: BoxSwatch) {
@@ -199,12 +245,10 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         list[index] = swatch.colorInt
         _stripPixels.value = list
         preferences.saveStripPixels(list)
-        if (!activeStripPlayback.value && bleManager.state.value.isConnected) {
-            if (swatch.isOff) {
-                bleManager.setColorAndBrightnessFast(0, 0, 0, 0)
-            } else {
-                bleManager.setColor(swatch.r, swatch.g, swatch.b, fast = true)
-            }
+        // Do NOT send whole-strip setColor on single pixel tap (MELK-OA10 only accepts 1 global RGB).
+        // If sequence playback is currently running, refresh it live with the edited pixel list.
+        if (activeStripPlayback.value) {
+            softwareEffectEngine.startStripSequence(list, smooth = lastStripSmooth)
         }
     }
 
@@ -212,10 +256,8 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
         val list = List(_stripPixels.value.size) { swatch.colorInt }
         _stripPixels.value = list
         preferences.saveStripPixels(list)
-        if (bleManager.state.value.isConnected) {
-            stopAllDynamicModes()
-            if (swatch.isOff) bleManager.setPower(false)
-            else bleManager.setColor(swatch.r, swatch.g, swatch.b, fast = false)
+        if (activeStripPlayback.value) {
+            softwareEffectEngine.startStripSequence(list, smooth = lastStripSmooth)
         }
     }
 
@@ -227,6 +269,7 @@ class LedgeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleStripPlayback(smooth: Boolean) {
+        lastStripSmooth = smooth
         if (activeStripPlayback.value) {
             softwareEffectEngine.stop()
         } else {

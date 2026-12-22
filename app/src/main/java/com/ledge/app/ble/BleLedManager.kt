@@ -63,7 +63,9 @@ data class BleState(
     val rgbOrder: RgbOrder = RgbOrder.RGB,
     val lastError: String? = null,
     val lastCommandHex: String? = null,
-    val txCount: Long = 0L
+    val txCount: Long = 0L,
+    val detectedLedCount: Int? = null,
+    val ledCountDetectionNote: String? = null
 ) {
     val isConnected: Boolean get() = connectionStatus == ConnectionStatus.CONNECTED
 }
@@ -331,6 +333,26 @@ class BleLedManager(
                 )
             }
             startRssiPolling(gatt)
+            probeTotalLedCount()
+        }
+
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int
+        ) {
+            handleCharacteristicRead(characteristic, value, status)
+        }
+
+        @Suppress("DEPRECATION")
+        @Deprecated("Deprecated in Java")
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            handleCharacteristicRead(characteristic, characteristic.value ?: ByteArray(0), status)
         }
 
         override fun onCharacteristicWrite(
@@ -344,6 +366,71 @@ class BleLedManager(
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _state.update { it.copy(rssi = rssi) }
+            }
+        }
+    }
+
+    private fun handleCharacteristicRead(
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray,
+        status: Int
+    ) {
+        if (characteristic.uuid != MelkProtocol.WRITE_CHAR_UUID) return
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            _state.update {
+                it.copy(
+                    detectedLedCount = null,
+                    ledCountDetectionNote = "Kontrolcü LED sayısını bildirmedi. Aşağıdan şerit LED sayını 1 kez seç; tam bölenler otomatik listelenir."
+                )
+            }
+            return
+        }
+        val parsed = MelkProtocol.parseReportedLedCount(value)
+        if (parsed != null) {
+            _state.update {
+                it.copy(
+                    detectedLedCount = parsed,
+                    ledCountDetectionNote = "Kontrolcüden algılandı: $parsed LED"
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    detectedLedCount = null,
+                    ledCountDetectionNote = "3 telli adreslenebilir şeritler ve MELK-OA10 kontrolcüsü fiziksel LED sayısını BLE'den raporlamıyor. Toplam LED sayını aşağıdan 1 kez gir; tüm tam bölenler otomatik listelenir."
+                )
+            }
+        }
+    }
+
+    fun probeTotalLedCount() {
+        val activeGatt = gatt
+        val characteristic = writeChar
+        if (activeGatt == null || characteristic == null || !_state.value.isConnected) {
+            _state.update {
+                it.copy(
+                    detectedLedCount = null,
+                    ledCountDetectionNote = "Cihaz bağlı değil. Şerit bağlı olsa da 3 telli adreslenebilir şeritler ve MELK-OA10 LED sayısını BLE'den raporlamadığı için aşağıdan 1 kez girebilirsin."
+                )
+            }
+            return
+        }
+        val canRead = (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0
+        if (!canRead) {
+            _state.update {
+                it.copy(
+                    detectedLedCount = null,
+                    ledCountDetectionNote = "3 telli adreslenebilir şeritler ve MELK-OA10 kontrolcüsü fiziksel LED sayısını BLE'den raporlamıyor. Toplam LED sayını aşağıdan 1 kez gir; tüm tam bölenler otomatik listelenir."
+                )
+            }
+            return
+        }
+        val started = runCatching { activeGatt.readCharacteristic(characteristic) }.getOrDefault(false)
+        if (!started) {
+            _state.update {
+                it.copy(
+                    ledCountDetectionNote = "LED sayısı okunamadı (BLE meşgul). Toplam LED sayını aşağıdan manuel girebilirsin."
+                )
             }
         }
     }
@@ -486,21 +573,29 @@ class BleLedManager(
         if (fast) enqueueFast(packet) else enqueuePriority(packet)
     }
 
+    /**
+     * Raises hardware dimmer to 100% without overwriting the user's UI brightness slider,
+     * so software/custom effects can smoothly pre-scale RGB relative to the user's chosen brightness.
+     */
+    fun ensureFullHardwareBrightness() {
+        enqueuePriority(MelkProtocol.setBrightness(100))
+    }
+
     fun setColorAndBrightnessFast(r: Int, g: Int, b: Int, brightnessPercent: Int) {
         val rr = r.coerceIn(0, 255)
         val gg = g.coerceIn(0, 255)
         val bb = b.coerceIn(0, 255)
         val clampedBright = brightnessPercent.coerceIn(0, 100)
-        val scale = if (clampedBright == 0) 0f else (clampedBright / 100f).coerceAtLeast(0.05f)
+        val scale = if (clampedBright == 0) 0f else clampedBright / 100f
         // Pre-scale RGB directly for silky single-packet music/effect frames!
         var sr = (rr * scale).toInt().coerceIn(0, 255)
         var sg = (gg * scale).toInt().coerceIn(0, 255)
         var sb = (bb * scale).toInt().coerceIn(0, 255)
         if (clampedBright > 0 && sr == 0 && sg == 0 && sb == 0) {
             val maxC = maxOf(rr, gg, bb).coerceAtLeast(1)
-            sr = if (rr == maxC) 12 else 0
-            sg = if (gg == maxC) 12 else 0
-            sb = if (bb == maxC) 12 else 0
+            sr = if (rr == maxC) 2 else 0
+            sg = if (gg == maxC) 2 else 0
+            sb = if (bb == maxC) 2 else 0
         }
         _state.update {
             it.copy(currentR = rr, currentG = gg, currentB = bb, isPowerOn = true)

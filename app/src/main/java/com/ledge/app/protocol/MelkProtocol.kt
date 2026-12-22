@@ -255,6 +255,63 @@ object MelkProtocol {
         }
     }
 
+    /**
+     * Computes clean segment-count button options from the total LED count:
+     * exact positive divisors in 3..totalLeds, always including totalLeds itself.
+     * Falls back to useful presets when totalLeds is prime / has very few divisors.
+     */
+    fun computeSegmentOptions(totalLeds: Int): List<Int> {
+        val total = totalLeds.coerceIn(6, 150)
+        val exact = (3..total).filter { total % it == 0 }
+        if (exact.size < 3) {
+            return (listOf(6, 12, 18, total).filter { it <= total }).distinct().sorted()
+        }
+        if (exact.size <= 8) return exact
+        // Drop 3 first if there are plenty of larger clean divisors
+        val candidates = exact.filter { it >= 4 }.ifEmpty { exact }
+        if (candidates.size <= 8) return candidates
+        val half = if (total % 2 == 0) total / 2 else null
+        val picked = mutableSetOf<Int>()
+        picked.add(candidates.first())
+        picked.add(total)
+        if (half != null && half in candidates) picked.add(half)
+        val step = (candidates.size - 1).toFloat() / 7f
+        var i = 0
+        while (picked.size < 8 && i < 8) {
+            val idx = (i * step).roundToInt().coerceIn(0, candidates.lastIndex)
+            picked.add(candidates[idx])
+            i++
+        }
+        // Fill any remaining slots evenly if rounding collided
+        for (c in candidates) {
+            if (picked.size >= 8) break
+            picked.add(c)
+        }
+        return picked.toList().sorted()
+    }
+
+    /**
+     * Attempts to parse a hardware-reported LED/pixel count from a raw characteristic read.
+     * Explicitly ignores the known static KBGRV01 firmware banner on MELK-OA10 fff3
+     * (`7E 08 82 00 00 00 01 00 EF ... "KBGRV01"`) so we never report a bogus value.
+     */
+    fun parseReportedLedCount(bytes: ByteArray): Int? {
+        if (bytes.size < 9) return null
+        val ascii = runCatching { String(bytes, Charsets.US_ASCII) }.getOrDefault("")
+        if (ascii.contains("KBGRV01")) return null
+        val b0 = bytes[0].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b8 = bytes[8].toInt() and 0xFF
+        if (b0 != 0x7E || b8 != 0xEF) return null
+        // Exclude timer/status banner command 0x82 and standard write echoes
+        if (b2 == 0x82 || b2 == 0x04 || b2 == 0x05 || b2 == 0x01 || b2 == 0x02 || b2 == 0x03) {
+            return null
+        }
+        // Only accept explicit pixel-count query responses if a firmware variant returns one
+        val count = ((bytes[3].toInt() and 0xFF) shl 8) or (bytes[4].toInt() and 0xFF)
+        return count.takeIf { it in 6..300 }
+    }
+
     fun toHexString(bytes: ByteArray): String =
         bytes.joinToString(" ") { "%02X".format(it) }
 }
