@@ -46,6 +46,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ledge.app.audio.AudioSource
 import com.ledge.app.ble.ConnectionStatus
@@ -120,6 +124,31 @@ private fun LedgeAppRoot(viewModel: LedgeViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
     var showSignatureOverlay by remember { mutableStateOf(false) }
+
+    // Play signature splash on first launch or after being away >= 30 minutes
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val cooldownMs = 30L * 60L * 1000L
+        val observer = LifecycleEventObserver { _, event ->
+            val now = System.currentTimeMillis()
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    val lastBg = viewModel.preferences.lastBackgroundTimeMs
+                    if (lastBg == 0L || (now - lastBg) >= cooldownMs) {
+                        showSignatureOverlay = true
+                    }
+                    // Mark active so config changes or quick resume won't retrigger
+                    viewModel.preferences.lastBackgroundTimeMs = now
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.preferences.lastBackgroundTimeMs = now
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val accentColor = LedgeColors.DefaultAccent
 

@@ -71,6 +71,10 @@ class LedgePreferences(context: Context) {
         get() = prefs.getString(KEY_GITHUB_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_GITHUB_TOKEN, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
 
+    var lastBackgroundTimeMs: Long
+        get() = prefs.getLong(KEY_LAST_BACKGROUND_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_BACKGROUND_MS, value).apply()
+
     var favoriteEffectKeys: Set<String>
         get() = prefs.getStringSet(KEY_FAVORITE_EFFECTS, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_FAVORITE_EFFECTS, value).apply()
@@ -191,6 +195,7 @@ class LedgePreferences(context: Context) {
         private const val KEY_GITHUB_TOKEN = "github_token"
         private const val KEY_CUSTOM_EFFECTS = "custom_effects"
         private const val KEY_STRIP_PIXELS = "strip_pixels"
+        private const val KEY_LAST_BACKGROUND_MS = "last_background_ms"
 
         val builtInScenes: List<LedScene> = listOf(
             LedScene("builtin_gaming", "Oyun", 139, 92, 246, 95),
